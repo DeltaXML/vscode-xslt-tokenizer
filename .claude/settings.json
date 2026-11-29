@@ -155,7 +155,8 @@
       "Bash(node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.)",
       "Bash(REDHAT_TEST_FILES='out/test/redhat/probeCompletion.test.js' node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.)",
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema\")",
-      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema|suggestions opened|suggestOnTyping|typing\")"
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema|suggestions opened|suggestOnTyping|typing\")",
+      "Bash(XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonHE13-0J/saxon-he-13.0.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'highlight probe')"
     ],
     "additionalDirectories": [
       "/Users/phil.fearon/Documents/github/xdm-viewer/tests"

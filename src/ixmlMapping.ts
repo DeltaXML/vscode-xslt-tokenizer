@@ -26,8 +26,22 @@ export interface IxmlMappedNode extends IxmlNode {
 	resultEnd: number;
 	nameStart: number;
 	nameEnd: number;
+	// what's highlighted for it in the result: an attribute, all of it - name="value"; an element, its start tag and
+	// its end tag, if it has one
+	highlights: [number, number][];
 	// for paths: the element it's in
 	parent?: IxmlMappedNode;
+}
+
+// an element of the result's text: its name; from its start tag's '<' to its end tag's '>'; where its start tag ends,
+// and where its end tag starts, if it has one; and its attributes, each from its name to its value's closing quote
+export interface IxmlResultElement {
+	name: string;
+	start: number;
+	end: number;
+	tagEnd: number;
+	closeStart?: number;
+	attributes: { name: string; start: number; end: number }[];
 }
 
 // the mapping between the grammar builder's input, result and rules: the result's elements are paired, in document
@@ -53,7 +67,9 @@ export class IxmlMapping {
 				while (stack.length > 0 && stack[stack.length - 1].resultEnd <= tag.start) {
 					stack.pop();
 				}
-				const m: IxmlMappedNode = { ...node, inputStart, inputEnd, resultStart: tag.start, resultEnd: tag.end, nameStart: tag.start + 1, nameEnd: tag.start + 1 + tag.name.length, parent: stack[stack.length - 1] };
+				const highlights: [number, number][] = [[tag.start, tag.tagEnd], ...(tag.closeStart !== undefined ? [[tag.closeStart, tag.end] as [number, number]] : [])];
+				const m: IxmlMappedNode = { ...node, inputStart, inputEnd, resultStart: tag.start, resultEnd: tag.end, nameStart: tag.start + 1, nameEnd: tag.start + 1 + tag.name.length,
+					highlights, parent: stack[stack.length - 1] };
 				mapped.push(m);
 				stack.push(m);
 			} else {
@@ -62,7 +78,8 @@ export class IxmlMapping {
 				if (!attribute) {
 					return undefined;
 				}
-				mapped.push({ ...node, inputStart, inputEnd, resultStart: attribute.start, resultEnd: attribute.end, nameStart: attribute.start, nameEnd: attribute.start + node.name.length, parent: mapped.find((m) => m.kind === 'element' && m.resultStart === tag.start) });
+				mapped.push({ ...node, inputStart, inputEnd, resultStart: attribute.start, resultEnd: attribute.end, nameStart: attribute.start, nameEnd: attribute.start + node.name.length,
+					highlights: [[attribute.start, attribute.end]], parent: mapped.find((m) => m.kind === 'element' && m.resultStart === tag.start) });
 			}
 		}
 		return mapped;
@@ -110,8 +127,8 @@ export class IxmlMapping {
 
 	// the result's elements, in document order: the name, from the start tag's '<' to the end tag's '>', and each
 	// attribute from its name to its value's closing quote - not in comments or processing instructions
-	public static elements(xml: string): { name: string; start: number; end: number; attributes: { name: string; start: number; end: number }[] }[] {
-		const elements: { name: string; start: number; end: number; attributes: { name: string; start: number; end: number }[] }[] = [];
+	public static elements(xml: string): IxmlResultElement[] {
+		const elements: IxmlResultElement[] = [];
 		const open: number[] = [];
 		let pos = 0;
 		while (pos < xml.length) {
@@ -149,6 +166,7 @@ export class IxmlMapping {
 				const index = open.pop();
 				if (index !== undefined) {
 					elements[index].end = end + 1;
+					elements[index].closeStart = lt;
 				}
 			} else {
 				const name = /^<([^\s/>]+)/.exec(tag)?.[1] ?? '';
@@ -158,7 +176,7 @@ export class IxmlMapping {
 					const start = lt + m.index + 1;
 					attributes.push({ name: m[1], start, end: lt + m.index + m[0].length });
 				}
-				elements.push({ name, start: lt, end: end + 1, attributes });
+				elements.push({ name, start: lt, end: end + 1, tagEnd: end + 1, attributes });
 				if (!tag.endsWith('/>')) {
 					open.push(elements.length - 1);
 				}

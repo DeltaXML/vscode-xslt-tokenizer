@@ -118,8 +118,8 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	private readonly diagnostics = vscode.languages.createDiagnosticCollection('ixml-sample');
 	// where the node at the cursor is: in the sample, the result and the grammar
 	private readonly highlight = vscode.window.createTextEditorDecorationType({
-		backgroundColor: new vscode.ThemeColor('editor.wordHighlightStrongBackground'),
-		borderColor: new vscode.ThemeColor('editor.wordHighlightStrongBorder'), borderStyle: 'solid', borderWidth: '1px'
+		backgroundColor: new vscode.ThemeColor('editor.findMatchHighlightBackground'),
+		borderColor: new vscode.ThemeColor('editor.findMatchBorder'), borderStyle: 'solid', borderWidth: '1px'
 	});
 
 	private constructor(private readonly context: vscode.ExtensionContext) { }
@@ -165,6 +165,9 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		return undefined;
 	}
 
+	// for testing: what was last highlighted, by document - its text
+	public static readonly highlighted = new Map<string, string[]>();
+
 	// the cursor in the sample or result: its node highlighted in the other, and its rule in the grammar
 	private selectionChanged(editor: vscode.TextEditor) {
 		const found = this.sessionOf(editor.document);
@@ -180,13 +183,14 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			for (const e of editors.filter((e) => e.document.uri.toString() === uri.toString())) {
 				const r = node ? ranges(e.document) : [];
 				e.setDecorations(this.highlight, r);
+				IxmlBuilder.highlighted.set(e.document.uri.toString(), r.map((range) => e.document.getText(range)));
 				if (reveal && r.length > 0) {
 					e.revealRange(r[0], vscode.TextEditorRevealType.InCenterIfOutsideViewport);
 				}
 			}
 		};
 		show(session.sample, (d) => [new vscode.Range(d.positionAt(node!.inputStart), d.positionAt(node!.inputEnd))], !inSample);
-		show(session.result, (d) => [new vscode.Range(d.positionAt(node!.nameStart), d.positionAt(node!.nameEnd))], inSample);
+		show(session.result, (d) => node!.highlights.map(([start, end]) => new vscode.Range(d.positionAt(start), d.positionAt(end))), inSample);
 		show(session.grammar, (d) => {
 			const rule = IxmlNavigation.grammar(d).rules.find((r) => r.name === node!.rule);
 			return rule ? [new vscode.Range(d.positionAt(rule.nameToken.start), d.positionAt(rule.nameToken.end))] : [];

@@ -201,6 +201,50 @@ suite('Invisible XML: grammar builder mapping', () => {
 	});
 });
 
+suite('Invisible XML: highlighting between the input, output and grammar', () => {
+	test('the cursor in the input: the attribute or element made from it highlighted in the output - all of it - and its rule in the grammar; in the output: the input it came from', async function () {
+		const jar = process.env.XSPEC_SAXON_JAR;
+		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0) {
+			this.skip();
+		}
+		this.timeout(60000);
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		await vscode.workspace.getConfiguration('XSLT.tasks').update('saxonJar', jar, vscode.ConfigurationTarget.Global);
+		try {
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'dates');
+			const grammar = vscode.Uri.from({ scheme: 'ixml-builder', path: '/example-dates/(ixml) dates' });
+			for (let i = 0; i < 200 && !IxmlBuilder.resultFor(grammar)?.includes('<dates>'); i++) {
+				await new Promise((r) => setTimeout(r, 50));
+			}
+			const input = IxmlBuilder.inputFor(grammar)!;
+			const inputEditor = vscode.window.visibleTextEditors.find((e) => e.document.uri.toString() === input.toString())!;
+			const output = vscode.window.visibleTextEditors.find((e) => e.document.uri.scheme === IxmlBuilder.scheme)!;
+			// the output's editor updated
+			for (let i = 0; i < 100 && !output.document.getText().includes('<dates>'); i++) {
+				await new Promise((r) => setTimeout(r, 20));
+			}
+			// what's highlighted in each editor, once the cursor's moved - in the input, the grammar and the output
+			const highlights = async (editor: vscode.TextEditor, offset: number) => {
+				IxmlBuilder.highlighted.clear();
+				editor.selection = new vscode.Selection(editor.document.positionAt(offset), editor.document.positionAt(offset));
+				for (let i = 0; i < 50 && IxmlBuilder.highlighted.size === 0; i++) {
+					await new Promise((r) => setTimeout(r, 20));
+				}
+				const of = (uri: vscode.Uri) => IxmlBuilder.highlighted.get(uri.toString());
+				return [of(input), of(grammar), of(output.document.uri)];
+			};
+			const text = output.document.getText();
+			assert.deepEqual(await highlights(inputEditor, 4), [['March'], ['month'], ['month=\'March\'']]);
+			assert.deepEqual(await highlights(output, text.indexOf('<date', text.indexOf('<date ') + 1) + 2),
+				[['3 May 1999'], ['date'], ['<date day=\'3\' month=\'May\' year=\'1999\'/>']]);
+			const dates = await highlights(output, text.indexOf('<dates>') + 2);
+			assert.deepEqual(dates[2], ['<dates>', '</dates>']);
+		} finally {
+			await closeBuilder();
+		}
+	});
+});
+
 suite('Invisible XML: where an ambiguous parse differs', () => {
 	test('the characters the two ways give to different rules - here a line end, to newline or url - with each rule\'s terminal that can match it, in the grammar', async () => {
 		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-ambiguity-')));
