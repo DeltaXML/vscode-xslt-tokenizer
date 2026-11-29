@@ -8,7 +8,7 @@
  *  DeltaXML Ltd.
  */
 import * as vscode from 'vscode';
-import { IxmlParser } from './ixmlParser';
+import { IxmlNavigation } from './ixmlNavigation';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
 
 // the problems in an Invisible XML grammar (.ixml), from IxmlParser - as the document opens and changes, while it's open
@@ -31,7 +31,7 @@ export class IxmlDiagnostics {
 	}
 
 	public static diagnostics(document: vscode.TextDocument): vscode.Diagnostic[] {
-		return IxmlParser.parse(document.getText()).problems.map((problem) => {
+		return IxmlNavigation.grammar(document).problems.map((problem) => {
 			const range = new vscode.Range(document.positionAt(problem.start), document.positionAt(problem.end));
 			const diagnostic = new vscode.Diagnostic(range, problem.message, problem.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
 			diagnostic.source = XsltTokenDiagnostics.source;
