@@ -1,0 +1,10 @@
+{ Dates such as "12 March 2026", one on each line.
+  A rule's mark says how what it matches appears in the XML:
+  no mark - an element; @ - an attribute; - - hidden: only what it contains is kept }
+dates: date++-#a, -#a?.
+date: day, -" ", month, -" ", year.
+@day: digit, digit?.
+@month: "January"; "February"; "March"; "April"; "May"; "June"; "July";
+        "August"; "September"; "October"; "November"; "December".
+@year: digit, digit, digit, digit.
+-digit: ["0"-"9"].

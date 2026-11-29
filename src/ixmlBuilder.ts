@@ -17,6 +17,8 @@ import { XsltDebug } from './xsltDebug';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
 import { IxmlMappedNode, IxmlMapping, IxmlNode } from './ixmlMapping';
 import { IxmlNavigation } from './ixmlNavigation';
+import { IxmlBuilderFiles } from './ixmlBuilderFiles';
+import * as crypto from 'crypto';
 
 // the result of parsing a sample input with a grammar (see IxmlParse.java)
 export interface IxmlParseResult {
@@ -58,21 +60,44 @@ interface Session {
 
 // the Invisible XML grammar builder: a grammar (.ixml) with a sample input beside it, and the XML it parses the input
 // to beside that - parsed again as either changes, as regex101 does for a regular expression. A failed parse is shown
-// in the sample, where it failed, with what was expected. With CoffeeFilter, the parser Saxon's invisible-xml() uses,
+// in the input, where it failed, with what was expected. With CoffeeFilter, the parser Saxon's invisible-xml() uses,
 // in a Java process kept running (see IxmlParse.java) - from the lib folder of the SaxonJ download of the
 // XSLT.tasks.saxonJar setting: any edition, as invisible-xml() needs Saxon-PE or EE but CoffeeFilter doesn't.
-// The parser's time grows steeply with the input, so a sample of more than maxLiveLength characters is parsed only when
-// it or the grammar is saved - and a parse taking more than timeoutMs is stopped
+// The input and output - and a grammar started from an example, or new, until it's saved as a file - are the builder's
+// own documents (see IxmlBuilderFiles), named e.g. (ixml input) dates, laid out with the grammar above the input and
+// the output beside them. The parser's time grows steeply with the input, so an input of more than maxLiveLength
+// characters is parsed after a longer pause in typing - and a parse taking more than timeoutMs is stopped
 export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	public static readonly scheme = 'ixml-result';
 	public static readonly openCommand = 'xslt-xpath.ixmlOpenBuilder';
 	public static readonly chooseSampleCommand = 'xslt-xpath.ixmlChooseSample';
+	public static readonly saveGrammarCommand = 'xslt-xpath.ixmlSaveGrammarAs';
+	public static readonly exampleCommand = 'xslt-xpath.ixmlNewFromExample';
+	// the example grammars, each with a sample: in xslt-resources/ixml/examples - name.ixml and name.txt
+	public static readonly examples: { name: string; label: string; description: string }[] = [
+		{ name: 'dates', label: 'Dates', description: 'marks: elements, attributes and hidden rules' },
+		{ name: 'csv', label: 'CSV', description: 'repeats with separators (++), line ends (#a), quoted fields' },
+		{ name: 'arithmetic', label: 'Arithmetic', description: 'precedence without ambiguity' },
+		{ name: 'url', label: 'URL', description: 'optional parts (?) and sets that exclude characters (~)' },
+		{ name: 'log', label: 'Log lines', description: 'insertions (+): text that isn\'t in the input' },
+		{ name: 'phone', label: 'Phone numbers', description: 'Unicode classes (Nd), and leaving out characters' },
+		{ name: 'renaming', label: 'Time ranges', description: 'ixml 1.1 renaming: one rule, two names (name>alias)' }
+	];
 	public static readonly mainClass = 'com.deltaxml.xslt.debug.IxmlParse';
 	public static maxLiveLength = 4000;
 	public static timeoutMs = 10000;
 	public static debounceMs = 300;
-	private static readonly samplesKey = 'ixml.samples';
+	// for an input of more than maxLiveLength characters
+	public static largeDebounceMs = 2000;
+	public static autoSaveMs = 500;
 	private static instance: IxmlBuilder | undefined;
+	// the labels of the builder's documents - their names, in their editors' tabs
+	public static readonly grammarPrefix = '(ixml) ';
+	public static readonly inputPrefix = '(ixml input) ';
+	public static readonly outputPrefix = '(ixml output) ';
+	private files!: IxmlBuilderFiles;
+	private readonly autoSaving = new Set<string>();
+	private readonly autoSaveTimers = new Map<string, NodeJS.Timeout>();
 
 	private readonly sessions = new Map<string, Session>();
 	private readonly changed = new vscode.EventEmitter<vscode.Uri>();
@@ -90,10 +115,13 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	public static activate(context: vscode.ExtensionContext) {
 		const builder = new IxmlBuilder(context);
 		IxmlBuilder.instance = builder;
+		builder.files = IxmlBuilderFiles.register(context);
 		context.subscriptions.push(builder.changed, builder.diagnostics, { dispose: () => builder.server.dispose() },
 			vscode.workspace.registerTextDocumentContentProvider(IxmlBuilder.scheme, builder),
-			vscode.commands.registerCommand(IxmlBuilder.openCommand, (uri?: vscode.Uri, sample?: vscode.Uri) => builder.open(uri, false, sample)),
-			vscode.commands.registerCommand(IxmlBuilder.chooseSampleCommand, (uri?: vscode.Uri) => builder.open(uri, true)),
+			vscode.commands.registerCommand(IxmlBuilder.openCommand, (uri?: vscode.Uri, inputFrom?: vscode.Uri) => builder.open(uri, inputFrom)),
+			vscode.commands.registerCommand(IxmlBuilder.chooseSampleCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.loadInput(uri, file)),
+			vscode.commands.registerCommand(IxmlBuilder.exampleCommand, (name?: string, newName?: string) => builder.newFromExample(name, newName)),
+			vscode.commands.registerCommand(IxmlBuilder.saveGrammarCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.saveGrammarAs(uri, file)),
 			vscode.workspace.onDidChangeTextDocument((event) => builder.changedDocument(event.document, false)),
 			vscode.workspace.onDidSaveTextDocument((document) => builder.changedDocument(document, true)),
 			vscode.workspace.onDidCloseTextDocument((document) => {
@@ -103,7 +131,7 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			}),
 			builder.highlight,
 			vscode.window.onDidChangeTextEditorSelection((event) => builder.selectionChanged(event.textEditor)),
-			vscode.languages.registerHoverProvider({ scheme: 'file' }, { provideHover: (document, position) => builder.sampleHover(document, position) }));
+			vscode.languages.registerHoverProvider({ scheme: IxmlBuilderFiles.scheme }, { provideHover: (document, position) => builder.sampleHover(document, position) }));
 	}
 
 	// for testing: the node of a session's result at an offset in its sample
@@ -173,63 +201,181 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		return IxmlBuilder.instance?.sessions.get(grammar.toString())?.content;
 	}
 
-	public provideTextDocumentContent(uri: vscode.Uri): string {
-		return [...this.sessions.values()].find((s) => s.result.toString() === uri.toString())?.content ?? '<!-- Invisible XML: no grammar builder for this result -->';
+	// for testing: the input of a grammar's builder
+	public static inputFor(grammar: vscode.Uri): vscode.Uri | undefined {
+		return IxmlBuilder.instance?.sessions.get(grammar.toString())?.sample;
 	}
 
-	// opens the builder for the grammar - the active editor's - with its sample: the one given, the one used before, or
-	// one chosen
-	private async open(uri?: vscode.Uri, choose = false, sampleUri?: vscode.Uri) {
-		const grammarUri = uri ?? vscode.window.activeTextEditor?.document.uri;
-		if (!grammarUri || !grammarUri.fsPath.endsWith('.ixml')) {
-			vscode.window.showInformationMessage('Invisible XML: open a grammar (.ixml) first');
-			return;
+	public provideTextDocumentContent(uri: vscode.Uri): string {
+		const session = [...this.sessions.values()].find((s) => s.result.toString() === uri.toString());
+		if (session) {
+			return session.content;
 		}
-		const samples = this.context.workspaceState.get<{ [grammar: string]: string }>(IxmlBuilder.samplesKey, {});
-		let sample = sampleUri?.fsPath ?? (choose ? undefined : samples[grammarUri.fsPath]);
-		if (!sample || !fs.existsSync(sample)) {
-			sample = await this.chooseSample(grammarUri);
-			if (!sample) {
-				return;
-			}
+		// a result restored with the window, after a reload: its builder started again - the grammar is in its query
+		if (uri.query) {
+			const grammar = vscode.Uri.parse(uri.query);
+			setTimeout(() => this.start(grammar));
+			return '<!-- Invisible XML: parsing... -->';
 		}
-		if (sample !== samples[grammarUri.fsPath]) {
-			await this.context.workspaceState.update(IxmlBuilder.samplesKey, { ...samples, [grammarUri.fsPath]: sample });
+		return '<!-- Invisible XML: no grammar builder for this result -->';
+	}
+
+	// the label of a builder document, or a grammar file's name
+	public static label(uri: vscode.Uri): string {
+		return path.posix.basename(uri.path);
+	}
+
+	// the key of a grammar's builder documents, and its name: for a file, a hash of its path and its name; for a
+	// grammar of the builder's own, those in its path - /key/(ixml) name
+	private static keyOf(grammar: vscode.Uri): { key: string; name: string } {
+		if (grammar.scheme === IxmlBuilderFiles.scheme) {
+			const [key] = grammar.path.split('/').filter((p) => p);
+			return { key, name: IxmlBuilder.label(grammar).substring(IxmlBuilder.grammarPrefix.length) };
 		}
-		const name = path.basename(grammarUri.fsPath, '.ixml');
-		const result = vscode.Uri.from({ scheme: IxmlBuilder.scheme, path: `/${name} (parse result).xml`, query: grammarUri.toString() });
-		const previous = this.sessions.get(grammarUri.toString());
+		return { key: crypto.createHash('sha1').update(grammar.fsPath).digest('hex').substring(0, 10), name: path.basename(grammar.fsPath, '.ixml') };
+	}
+
+	private static builderUri(key: string, prefix: string, name: string): vscode.Uri {
+		return vscode.Uri.from({ scheme: IxmlBuilderFiles.scheme, path: `/${key}/${prefix}${name}` });
+	}
+
+	// a grammar the builder can open: an .ixml file, or one of its own
+	private static isGrammar(uri: vscode.Uri | undefined): uri is vscode.Uri {
+		return !!uri && (uri.fsPath.endsWith('.ixml') || (uri.scheme === IxmlBuilderFiles.scheme && IxmlBuilder.label(uri).startsWith(IxmlBuilder.grammarPrefix)));
+	}
+
+	// the session for a grammar - with its input, made if it isn't there - its output parsed, without showing it
+	private start(grammar: vscode.Uri, inputText?: string): Session {
+		const { key, name } = IxmlBuilder.keyOf(grammar);
+		const input = IxmlBuilder.builderUri(key, IxmlBuilder.inputPrefix, name);
+		if (inputText !== undefined || !this.files.exists(input)) {
+			this.files.write(input, inputText ?? '');
+		}
+		const result = vscode.Uri.from({ scheme: IxmlBuilder.scheme, path: `/${key}/${IxmlBuilder.outputPrefix}${name}`, query: grammar.toString() });
+		const previous = this.sessions.get(grammar.toString());
 		if (previous?.timer) {
 			clearTimeout(previous.timer);
 		}
-		const session: Session = { grammar: grammarUri, sample: vscode.Uri.file(sample), result, content: '<!-- Invisible XML: parsing... -->', generation: 0 };
-		this.sessions.set(grammarUri.toString(), session);
-		const grammarEditor = await vscode.window.showTextDocument(grammarUri, { preview: false });
-		const column = (grammarEditor.viewColumn ?? vscode.ViewColumn.One) + 1;
-		await vscode.window.showTextDocument(session.sample, { viewColumn: column, preview: false, preserveFocus: true });
-		const resultDocument = await vscode.workspace.openTextDocument(result);
-		await vscode.languages.setTextDocumentLanguage(resultDocument, 'xml');
-		await vscode.window.showTextDocument(resultDocument, { viewColumn: column + 1, preview: false, preserveFocus: true });
-		await this.parse(session, true);
+		const session: Session = { grammar, sample: input, result, content: previous?.content ?? '<!-- Invisible XML: parsing... -->', generation: 0 };
+		this.sessions.set(grammar.toString(), session);
+		this.parse(session);
+		return session;
 	}
 
-	// a sample: a new file beside the grammar, or one chosen
-	private async chooseSample(grammar: vscode.Uri): Promise<string | undefined> {
-		const newSample = path.join(path.dirname(grammar.fsPath), `${path.basename(grammar.fsPath, '.ixml')}-sample.txt`);
-		const create = fs.existsSync(newSample) ? `Use ${path.basename(newSample)}` : `New sample: ${path.basename(newSample)}`;
-		const pick = await vscode.window.showQuickPick([create, 'Choose a file...'], { title: `Invisible XML: the sample input for ${path.basename(grammar.fsPath)}` });
-		if (pick === create) {
-			if (!fs.existsSync(newSample)) {
-				fs.writeFileSync(newSample, '');
-			}
-			return newSample;
+	// opens the builder for the grammar - the active editor's - with its input: the grammar above the input, on the left,
+	// and the output on the right. With a file, its text as the input. With no grammar, one to start from is chosen
+	private async open(uri?: vscode.Uri, inputFrom?: vscode.Uri, inputText?: string) {
+		const grammar = uri ?? vscode.window.activeTextEditor?.document.uri;
+		if (!IxmlBuilder.isGrammar(grammar)) {
+			await this.newFromExample();
+			return;
 		}
-		if (pick) {
-			const chosen = await vscode.window.showOpenDialog({ defaultUri: vscode.Uri.file(path.dirname(grammar.fsPath)), canSelectMany: false, title: 'The sample input' });
-			return chosen?.[0]?.fsPath;
+		const session = this.start(grammar, inputFrom ? fs.readFileSync(inputFrom.fsPath, 'utf8') : inputText);
+		await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ groups: [{}, {}], size: 0.5 }, { size: 0.5 }] });
+		await vscode.window.showTextDocument(grammar, { viewColumn: vscode.ViewColumn.One, preview: false });
+		await vscode.window.showTextDocument(session.sample, { viewColumn: vscode.ViewColumn.Two, preview: false, preserveFocus: true });
+		const resultDocument = await vscode.workspace.openTextDocument(session.result);
+		if (resultDocument.languageId !== 'xml') {
+			await vscode.languages.setTextDocumentLanguage(resultDocument, 'xml');
 		}
-		return undefined;
+		await vscode.window.showTextDocument(session.result, { viewColumn: vscode.ViewColumn.Three, preview: false, preserveFocus: true });
 	}
+
+	// a grammar to start from, in the builder's own documents - an example, with its sample as the input, or a new one:
+	// (ixml) name and (ixml input) name. One already there is opened as it is: it may have been changed
+	private async newFromExample(name?: string, newName?: string) {
+		let example = IxmlBuilder.examples.find((e) => e.name === name);
+		let empty = name === IxmlBuilder.emptyGrammar;
+		if (!example && !empty) {
+			const items: (vscode.QuickPickItem & { example?: typeof IxmlBuilder.examples[number] })[] = [
+				{ label: '$(new-file) New grammar...', description: 'a grammar to write, with an input' },
+				{ label: 'Examples', kind: vscode.QuickPickItemKind.Separator },
+				...IxmlBuilder.examples.map((e) => ({ label: e.label, description: e.description, example: e }))];
+			const pick = await vscode.window.showQuickPick(items, { title: 'Invisible XML: Grammar Builder', placeHolder: 'A grammar to start from - with an input' });
+			if (!pick) {
+				return;
+			}
+			example = pick.example;
+			empty = !example;
+		}
+		let grammar: vscode.Uri;
+		if (example) {
+			grammar = IxmlBuilder.builderUri(`example-${example.name}`, IxmlBuilder.grammarPrefix, example.name);
+			const source = vscode.Uri.joinPath(this.context.extensionUri, 'xslt-resources', 'ixml', 'examples').fsPath;
+			if (!this.files.exists(grammar)) {
+				this.files.write(grammar, fs.readFileSync(path.join(source, `${example.name}.ixml`), 'utf8'));
+				this.files.write(IxmlBuilder.builderUri(`example-${example.name}`, IxmlBuilder.inputPrefix, example.name), fs.readFileSync(path.join(source, `${example.name}.txt`), 'utf8'));
+			}
+		} else {
+			const chosen = newName ?? await vscode.window.showInputBox({ title: 'Invisible XML: New Grammar', prompt: 'The grammar\'s name - e.g. what it parses', value: 'grammar',
+				validateInput: (v) => /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(v) ? undefined : 'Letters, digits, spaces, \'.\', \'-\' or \'_\'' });
+			if (!chosen) {
+				return;
+			}
+			grammar = IxmlBuilder.builderUri(`new-${chosen.replace(/[^\p{L}\p{N}_-]/gu, '_')}`, IxmlBuilder.grammarPrefix, chosen);
+			if (!this.files.exists(grammar)) {
+				this.files.write(grammar, IxmlBuilder.starterGrammar);
+			}
+		}
+		await this.open(grammar);
+	}
+
+	// a grammar of the builder's own saved as a file - by default in the workspace's first folder - and the builder
+	// opened on the file, with the same input. The builder's own documents are closed
+	private async saveGrammarAs(uri?: vscode.Uri, file?: vscode.Uri) {
+		const grammar = uri ?? vscode.window.activeTextEditor?.document.uri;
+		if (!grammar || grammar.scheme !== IxmlBuilderFiles.scheme || !IxmlBuilder.isGrammar(grammar)) {
+			vscode.window.showInformationMessage('Invisible XML: Save Grammar As is for a grammar the builder made - an example, or a new grammar');
+			return;
+		}
+		const { name } = IxmlBuilder.keyOf(grammar);
+		const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri;
+		const target = file ?? await vscode.window.showSaveDialog({ title: 'Save the grammar as', filters: { 'Invisible XML': ['ixml'] },
+			...(workspaceFolder ? { defaultUri: vscode.Uri.joinPath(workspaceFolder, `${name}.ixml`) } : {}) });
+		if (!target) {
+			return;
+		}
+		const grammarDocument = await vscode.workspace.openTextDocument(grammar);
+		fs.mkdirSync(path.dirname(target.fsPath), { recursive: true });
+		fs.writeFileSync(target.fsPath, grammarDocument.getText());
+		const session = this.sessions.get(grammar.toString());
+		const input = session ? (await vscode.workspace.openTextDocument(session.sample)).getText() : undefined;
+		// saved, so closing them doesn't ask
+		const own = [grammar, ...(session ? [session.sample, session.result] : [])];
+		for (const document of vscode.workspace.textDocuments.filter((d) => own.some((u) => u.toString() === d.uri.toString()) && d.isDirty)) {
+			await document.save();
+		}
+		await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((g) => g.tabs)
+			.filter((tab) => tab.input instanceof vscode.TabInputText && own.some((u) => u.toString() === (tab.input as vscode.TabInputText).uri.toString())));
+		if (session) {
+			this.close(session.result);
+		}
+		await this.open(target, undefined, input);
+	}
+
+	// the input replaced with a file's text - for the active editor's grammar, opening the builder if it isn't open
+	private async loadInput(uri?: vscode.Uri, file?: vscode.Uri) {
+		const grammar = uri ?? vscode.window.activeTextEditor?.document.uri;
+		const session = grammar ? this.sessions.get(grammar.toString()) ?? [...this.sessions.values()].find((s) => s.sample.toString() === grammar.toString()) : undefined;
+		const target = session?.grammar ?? grammar;
+		if (!IxmlBuilder.isGrammar(target)) {
+			vscode.window.showInformationMessage('Invisible XML: open a grammar (.ixml) first');
+			return;
+		}
+		const chosen = file ?? (await vscode.window.showOpenDialog({ canSelectMany: false, title: 'The input for the grammar builder' }))?.[0];
+		if (!chosen) {
+			return;
+		}
+		await this.open(target, chosen);
+	}
+
+	public static readonly emptyGrammar = 'empty';
+	// a new grammar: lines of text, to change for the format
+	public static readonly starterGrammar = `{ An Invisible XML grammar: a rule on each line - name: what it matches.
+  The first rule is the root: the XML's document element. Change these rules for your format. }
+document: line++-#a, -#a?.
+line: ~[#a]+.
+`;
 
 	private close(result: vscode.Uri) {
 		for (const [key, session] of this.sessions) {
@@ -244,27 +390,53 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	}
 
 	// a grammar or sample changed: parsed again, after a pause in typing - or for a large sample, only when saved
+	// a grammar or input changed: parsed again after a pause in typing - a longer one for a large input, as the time to
+	// parse grows steeply with its length - or at once when saved. The builder's own documents are saved for it, shortly
+	// after a change, so closing them never asks: those saves are ignored here
 	private changedDocument(document: vscode.TextDocument, saved: boolean) {
+		const key = document.uri.toString();
+		if (document.uri.scheme === IxmlBuilderFiles.scheme) {
+			if (saved && this.autoSaving.has(key)) {
+				return;
+			}
+			if (!saved) {
+				clearTimeout(this.autoSaveTimers.get(key));
+				this.autoSaveTimers.set(key, setTimeout(async () => {
+					this.autoSaveTimers.delete(key);
+					if (document.isDirty && !document.isClosed) {
+						this.autoSaving.add(key);
+						try {
+							await document.save();
+						} finally {
+							this.autoSaving.delete(key);
+						}
+					}
+				}, IxmlBuilder.autoSaveMs));
+			}
+		}
 		for (const session of this.sessions.values()) {
-			if (document.uri.toString() !== session.grammar.toString() && document.uri.toString() !== session.sample.toString()) {
+			if (key !== session.grammar.toString() && key !== session.sample.toString()) {
 				continue;
 			}
 			if (session.timer) {
 				clearTimeout(session.timer);
 			}
-			session.timer = setTimeout(() => this.parse(session, saved), saved ? 0 : IxmlBuilder.debounceMs);
+			const input = vscode.workspace.textDocuments.find((d) => d.uri.toString() === session.sample.toString());
+			const large = (input?.getText().length ?? 0) > IxmlBuilder.maxLiveLength;
+			session.timer = setTimeout(() => this.parse(session), saved ? 0 : large ? IxmlBuilder.largeDebounceMs : IxmlBuilder.debounceMs);
 		}
 	}
 
-	private async parse(session: Session, saved: boolean) {
+	private async parse(session: Session) {
 		session.timer = undefined;
 		const generation = ++session.generation;
 		const grammar = await vscode.workspace.openTextDocument(session.grammar);
 		const sample = await vscode.workspace.openTextDocument(session.sample);
 		const input = sample.getText();
-		if (!saved && input.length > IxmlBuilder.maxLiveLength) {
-			this.show(session, `<!-- Invisible XML: the sample has ${input.length} characters - parsed only when it or the grammar is saved, above ${IxmlBuilder.maxLiveLength}, as the time to parse grows steeply with its length -->\n` +
-				session.content.replace(/^<!-- Invisible XML: the sample has .*-->\n/, ''));
+		if (input === '') {
+			this.diagnostics.delete(session.sample);
+			session.mapping = undefined;
+			this.show(session, `<!-- Invisible XML: the input is empty - type some in ${IxmlBuilder.label(session.sample)}, or start from an example: Invisible XML: New Grammar from Example... -->\n`);
 			return;
 		}
 		const saxonJar = XSpecRunner.saxonJar(session.grammar);
@@ -286,7 +458,7 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			return;
 		}
 		this.diagnostics.set(session.sample, [...IxmlBuilder.sampleDiagnostics(sample, result), ...IxmlBuilder.ambiguityDiagnostics(sample, result)]);
-		const content = IxmlBuilder.resultText(result, path.basename(session.grammar.fsPath), path.basename(session.sample.fsPath), input);
+		const content = IxmlBuilder.resultText(result, IxmlBuilder.label(session.grammar), IxmlBuilder.label(session.sample), input);
 		session.mapping = result.nodes ? IxmlMapping.map(result.nodes, input, content) : undefined;
 		session.sampleVersion = sample.version;
 		this.show(session, content);
@@ -299,7 +471,7 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		let timer: NodeJS.Timeout | undefined;
 		const timeout = new Promise<IxmlParseResult>((resolve) => timer = setTimeout(() => {
 			this.server.dispose();
-			resolve({ error: { message: `the parse took more than ${IxmlBuilder.timeoutMs / 1000} seconds, so was stopped - a shorter sample, or a less ambiguous grammar, is quicker` } });
+			resolve({ error: { message: `the parse took more than ${IxmlBuilder.timeoutMs / 1000} seconds, so was stopped - a shorter input, or a less ambiguous grammar, is quicker` } });
 		}, IxmlBuilder.timeoutMs));
 		return Promise.race([this.server.request(XsltDebug.javaCommand, args, path.dirname(saxonJar), { grammar, input }), timeout])
 			.finally(() => clearTimeout(timer));

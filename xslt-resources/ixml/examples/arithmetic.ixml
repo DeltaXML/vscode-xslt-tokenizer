@@ -1,0 +1,14 @@
+{ Arithmetic, with the usual precedence: * and / before + and -.
+  A grammar such as  expr: expr, op, expr; number.  is ambiguous: 1 + 2 * 3 can be parsed
+  two ways - try it with the grammar builder. Here, each level of precedence has a rule of its
+  own, so there's one way. Hidden rules (-) group without making elements. }
+expression: s, sum, s.
+-sum: product; plus; minus.
+plus: sum, s, -"+", s, product.
+minus: sum, s, -"-", s, product.
+-product: factor; times; divide.
+times: product, s, -"*", s, factor.
+divide: product, s, -"/", s, factor.
+-factor: number; -"(", s, sum, s, -")".
+number: ["0"-"9"]+.
+-s: -[" "; #a]*.

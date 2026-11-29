@@ -1,0 +1,11 @@
+{ Log lines such as "2026-11-29 10:15:02 ERROR Disk full".
+  + inserts text that isn't in the input: here a T in place of the space between the date and
+  the time, so the time attribute is an xs:dateTime. }
+log: entry++-#a, -#a?.
+entry: time, -" ", level, -" ", message.
+@time: date, -" ", +"T", clock.
+-date: d, d, d, d, "-", d, d, "-", d, d.
+-clock: d, d, ":", d, d, ":", d, d.
+-d: ["0"-"9"].
+@level: "DEBUG"; "INFO"; "WARN"; "ERROR".
+message: ~[#a]+.

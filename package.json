@@ -233,7 +233,18 @@
 			},
 			{
 				"command": "xslt-xpath.ixmlChooseSample",
-				"title": "Choose the Grammar Builder's Sample Input...",
+				"title": "Load the Grammar Builder's Input from a File...",
+				"category": "Invisible XML"
+			},
+			{
+				"command": "xslt-xpath.ixmlSaveGrammarAs",
+				"title": "Save Grammar As...",
+				"category": "Invisible XML",
+				"icon": "$(save-as)"
+			},
+			{
+				"command": "xslt-xpath.ixmlNewFromExample",
+				"title": "New Grammar from Example...",
 				"category": "Invisible XML"
 			},
 			{
@@ -713,6 +724,21 @@
 					"group": "navigation"
 				},
 				{
+					"command": "xslt-xpath.ixmlSaveGrammarAs",
+					"when": "resourceLangId == ixml && resourceScheme == ixml-builder",
+					"group": "navigation"
+				},
+				{
+					"command": "xslt-xpath.ixmlNewFromExample",
+					"when": "resourceLangId == ixml",
+					"group": "1_ixml@1"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "resourceLangId == ixml",
+					"group": "1_ixml@2"
+				},
+				{
 					"command": "xslt-xpath.quickRunXml",
 					"alt": "xslt-xpath.quickRunSwitchProcessor",
 					"when": "resourceLangId == xml",
@@ -863,7 +889,11 @@
 				},
 				{
 					"command": "xslt-xpath.ixmlChooseSample",
-					"when": "editorLangId == ixml"
+					"when": "editorLangId == ixml || resourceScheme == ixml-builder"
+				},
+				{
+					"command": "xslt-xpath.ixmlSaveGrammarAs",
+					"when": "editorLangId == ixml && resourceScheme == ixml-builder"
 				},
 				{
 					"command": "xslt-xpath.checkFolderProblems",
@@ -2288,6 +2318,9 @@
 				"extensions": [
 					".ixml"
 				],
+				"filenamePatterns": [
+					"(ixml) *"
+				],
 				"configuration": "./ixml-language-configuration.json",
 				"icon": {
 					"light": "./resources/icons/ixml.svg",
@@ -2308,6 +2341,9 @@
 			},
 			{
 				"id": "xml",
+				"filenamePatterns": [
+					"(ixml output) *"
+				],
 				"aliases": [
 					"XML",
 					"xml"

@@ -11,10 +11,23 @@ import { assert } from 'chai';
 import { IxmlBuilder, IxmlParseResult } from '../../src/ixmlBuilder';
 import { SaxonLib } from '../../src/saxonLib';
 import { IxmlMapping, IxmlNode } from '../../src/ixmlMapping';
+import { IxmlParser } from '../../src/ixmlParser';
+import * as cp from 'child_process';
 
 const failedTree = '<failed xmlns:ixml="http://invisiblexml.org/NS" ixml:state="failed"><line>2</line><column>4</column><pos>18</pos><unexpected>a</unexpected>' +
 	'<permitted>\'r\', \'y\'</permitted><also-predicted>\'A\', \'D\'</also-predicted><could-be-next><in rule="month"><tokens>\'A\', \'D\'</tokens></in></could-be-next>' +
 	'<unfinished><open rule="date" start="15" end="16"><input>3 </input></open><open rule="$1_x" start="15" end="15"><input>3</input></open></unfinished></failed>';
+
+// the builder's documents saved - so closing them doesn't ask - and closed, with any files in the folder, and the window
+// back to one editor group
+const closeBuilder = async (dir?: string) => {
+	for (const document of vscode.workspace.textDocuments.filter((d) => d.uri.scheme === 'ixml-builder' && d.isDirty)) {
+		await document.save();
+	}
+	await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.input instanceof vscode.TabInputText &&
+		((dir && tab.input.uri.fsPath.startsWith(dir)) || tab.input.uri.scheme === IxmlBuilder.scheme || tab.input.uri.scheme === 'ixml-builder')));
+	await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{}] });
+};
 
 suite('Invisible XML: grammar builder', () => {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-builder-')));
@@ -65,7 +78,7 @@ suite('Invisible XML: grammar builder', () => {
 		assert.strictEqual(diagnostic.message, 'Invisible XML: \'i\' isn\'t expected here - expected \'r\' or \'y\' (in month)');
 	});
 
-	test('the builder: the sample parsed - again as it changes, with a failure in the sample - and a large sample only when saved', async function () {
+	test('the builder: the input - from a file - parsed, again as it changes, with a failure shown in it - a large input after a longer pause - laid out with the grammar above the input, the output beside them', async function () {
 		const jar = process.env.XSPEC_SAXON_JAR;
 		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0) {
 			this.skip();
@@ -74,9 +87,9 @@ suite('Invisible XML: grammar builder', () => {
 		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
 		await vscode.workspace.getConfiguration('XSLT.tasks').update('saxonJar', jar, vscode.ConfigurationTarget.Global);
 		const grammar = vscode.Uri.file(path.join(dir, 'dates.ixml'));
-		const sample = vscode.Uri.file(path.join(dir, 'dates-sample.txt'));
+		const sampleFile = vscode.Uri.file(path.join(dir, 'dates-sample.txt'));
 		fs.writeFileSync(grammar.fsPath, 'dates: date++-#a.\ndate: day, -" ", month.\n@day: ["0"-"9"]+.\n@month: "March"; "May".');
-		fs.writeFileSync(sample.fsPath, '12 March\n3 May');
+		fs.writeFileSync(sampleFile.fsPath, '12 March\n3 May');
 		const waitFor = async (test: (result: string) => boolean) => {
 			for (let i = 0; i < 400; i++) {
 				const result = IxmlBuilder.resultFor(grammar);
@@ -88,29 +101,39 @@ suite('Invisible XML: grammar builder', () => {
 			return IxmlBuilder.resultFor(grammar) ?? '';
 		};
 		try {
-			await vscode.commands.executeCommand(IxmlBuilder.openCommand, grammar, sample);
+			await vscode.commands.executeCommand(IxmlBuilder.openCommand, grammar, sampleFile);
 			assert.include(await waitFor((r) => r.includes('<dates>')), '<dates>\n  <date day=\'12\' month=\'March\'/>\n  <date day=\'3\' month=\'May\'/>\n</dates>');
+			const input = IxmlBuilder.inputFor(grammar)!;
+			assert.strictEqual(IxmlBuilder.label(input), '(ixml input) dates');
+			// the layout: the grammar above the input, on the left, and the output on the right
+			const groups = vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label));
+			assert.lengthOf(groups, 3);
+			assert.include(groups[0], 'dates.ixml');
+			assert.include(groups[1], '(ixml input) dates');
+			assert.include(groups[2], '(ixml output) dates');
 			const resultEditor = vscode.window.visibleTextEditors.find((e) => e.document.uri.scheme === IxmlBuilder.scheme);
 			assert.strictEqual(resultEditor?.document.languageId, 'xml');
-			// a change to the sample: parsed again, and the failure shown in it
-			const sampleDocument = await vscode.workspace.openTextDocument(sample);
+			// a change to the input: parsed again, and the failure shown in it
+			const inputDocument = await vscode.workspace.openTextDocument(input);
 			const edit = new vscode.WorkspaceEdit();
-			edit.insert(sample, sampleDocument.positionAt(sampleDocument.getText().length), '\n4 Mai');
+			edit.insert(input, inputDocument.positionAt(inputDocument.getText().length), '\n4 Mai');
 			await vscode.workspace.applyEdit(edit);
 			assert.include(await waitFor((r) => r.includes('doesn\'t match')), 'at line 3, column 5');
-			const [problem] = vscode.languages.getDiagnostics(sample);
+			const [problem] = vscode.languages.getDiagnostics(input);
 			assert.strictEqual(problem?.message, 'Invisible XML: \'i\' isn\'t expected here - expected \'r\' or \'y\' (in month)');
 			assert.deepEqual([problem.range.start.line, problem.range.start.character, problem.range.end.character], [2, 2, 5]);
-			// more than maxLiveLength characters: not parsed as it changes
+			// the input saved for it, so closing it doesn't ask
+			for (let i = 0; i < 40 && inputDocument.isDirty; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			assert.isFalse(inputDocument.isDirty, 'saved by the builder');
+			// more than maxLiveLength characters: parsed after a longer pause
 			const large = new vscode.WorkspaceEdit();
-			large.replace(sample, new vscode.Range(0, 0, sampleDocument.lineCount, 0), Array(600).fill('12 March').join('\n'));
+			large.replace(input, new vscode.Range(0, 0, inputDocument.lineCount, 0), Array(600).fill('12 March').join('\n'));
 			await vscode.workspace.applyEdit(large);
-			assert.include(await waitFor((r) => r.includes('parsed only when')), 'the sample has 5399 characters');
-			await sampleDocument.save();
-			assert.include(await waitFor((r) => r.includes('parsed with')), 'dates-sample.txt parsed with dates.ixml');
+			assert.include(await waitFor((r) => r.includes('parsed with')), '(ixml input) dates parsed with dates.ixml');
 		} finally {
-			await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.input instanceof vscode.TabInputText &&
-				(tab.input.uri.fsPath.startsWith(dir) || tab.input.uri.scheme === IxmlBuilder.scheme)));
+			await closeBuilder(dir);
 		}
 	});
 });
@@ -147,7 +170,7 @@ suite('Invisible XML: grammar builder mapping', () => {
 		assert.deepEqual(emoji.map((n) => [n.inputStart, n.inputEnd]), [[0, 3], [2, 3]]);
 	});
 
-	test('the builder: the sample\'s node at the cursor, and an ambiguous parse as a warning in the sample', async function () {
+	test('the builder: the input\'s node at the cursor, and an ambiguous parse as a warning in the input', async function () {
 		const jar = process.env.XSPEC_SAXON_JAR;
 		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0) {
 			this.skip();
@@ -167,11 +190,98 @@ suite('Invisible XML: grammar builder mapping', () => {
 			}
 			assert.include(IxmlBuilder.resultFor(grammar), 'ambiguous: 2 parses, one is shown');
 			assert.strictEqual(IxmlBuilder.nodeAtSample(grammar, 2)?.rule, 'num');
-			const warnings = vscode.languages.getDiagnostics(sample).filter((d) => d.severity === vscode.DiagnosticSeverity.Warning);
+			const warnings = vscode.languages.getDiagnostics(IxmlBuilder.inputFor(grammar)!).filter((d) => d.severity === vscode.DiagnosticSeverity.Warning);
 			assert.deepEqual(warnings.map((w) => [w.range.start.character, w.range.end.character, w.message]), [[0, 6, 'Invisible XML: ambiguous - \'expr\' matches this in 2 ways; the result shows one']]);
 		} finally {
-			await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.input instanceof vscode.TabInputText &&
-				(tab.input.uri.fsPath.startsWith(dir) || tab.input.uri.scheme === IxmlBuilder.scheme)));
+			await closeBuilder(dir);
 		}
 	});
+});
+
+suite('Invisible XML: example grammars', () => {
+	const examples = path.join(__dirname, '..', '..', '..', 'xslt-resources', 'ixml', 'examples');
+
+	test('each example: a grammar and a sample - with no problems', () => {
+		assert.lengthOf(IxmlBuilder.examples, 7);
+		for (const example of IxmlBuilder.examples) {
+			const grammar = fs.readFileSync(path.join(examples, `${example.name}.ixml`), 'utf8');
+			assert.isTrue(fs.existsSync(path.join(examples, `${example.name}.txt`)), `${example.name}.txt`);
+			assert.deepEqual(IxmlParser.parse(grammar).problems.map((p) => p.message), [], example.name);
+		}
+	});
+
+	test('each example\'s sample parses with its grammar - not ambiguously - with CoffeeFilter, from a SaxonJ jar\'s lib folder in XSPEC_SAXON_JAR', function () {
+		const jar = process.env.XSPEC_SAXON_JAR;
+		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0) {
+			this.skip();
+		}
+		this.timeout(60000);
+		const adapter = path.join(__dirname, '..', '..', '..', 'xslt-resources', 'xslt-debugger', 'xslt-debugger.jar');
+		const requests = IxmlBuilder.examples.map((e) => JSON.stringify({ grammar: fs.readFileSync(path.join(examples, `${e.name}.ixml`), 'utf8'),
+			input: fs.readFileSync(path.join(examples, `${e.name}.txt`), 'utf8') })).join('\n') + '\n';
+		const run = cp.spawnSync('java', ['-cp', [adapter, ...SaxonLib.classPath(jar)].join(path.delimiter), IxmlBuilder.mainClass, '--server'], { input: requests, encoding: 'utf8' });
+		const results = run.stdout.trim().split('\n').map((line) => JSON.parse(line) as IxmlParseResult);
+		assert.lengthOf(results, IxmlBuilder.examples.length, run.stderr);
+		results.forEach((r, i) => assert.deepEqual([IxmlBuilder.examples[i].name, r.succeeded, r.ambiguous], [IxmlBuilder.examples[i].name, true, false], r.tree ?? r.error?.message));
+		// the phone numbers: only the digits
+		assert.include(results[IxmlBuilder.examples.findIndex((e) => e.name === 'phone')].tree, 'national=\'02079460958\'');
+	});
+
+	test('New Grammar from Example: the grammar and input as the builder\'s own documents - one already there kept - and Save Grammar As: a file, with the same input', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-examples-')));
+		const grammar = vscode.Uri.from({ scheme: 'ixml-builder', path: '/example-csv/(ixml) csv' });
+		try {
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'csv');
+			const grammarDocument = await vscode.workspace.openTextDocument(grammar);
+			assert.strictEqual(grammarDocument.languageId, 'ixml');
+			const input = IxmlBuilder.inputFor(grammar)!;
+			assert.strictEqual(IxmlBuilder.label(input), '(ixml input) csv');
+			const labels = vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => t.label));
+			assert.includeMembers(labels, ['(ixml) csv', '(ixml input) csv', '(ixml output) csv']);
+			// changed, then opened again: kept
+			await vscode.workspace.fs.writeFile(input, Buffer.from('a,b\n'));
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'csv');
+			const inputDocument = await vscode.workspace.openTextDocument(input);
+			// the open document updated from the file a moment later
+			for (let i = 0; i < 50 && inputDocument.getText() !== 'a,b\n'; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			assert.strictEqual(inputDocument.getText(), 'a,b\n');
+			// saved as a file: the builder opened on it, with the same input - the builder's grammar closed
+			const file = vscode.Uri.file(path.join(dir, 'my-csv.ixml'));
+			await vscode.commands.executeCommand(IxmlBuilder.saveGrammarCommand, grammar, file);
+			assert.strictEqual(fs.readFileSync(file.fsPath, 'utf8'), grammarDocument.getText());
+			assert.strictEqual((await vscode.workspace.openTextDocument(IxmlBuilder.inputFor(file)!)).getText(), 'a,b\n');
+			const after = vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => t.label));
+			assert.include(after, 'my-csv.ixml');
+			assert.notInclude(after, '(ixml) csv');
+		} finally {
+			await closeBuilder(dir);
+		}
+	});
+
+	test('a new grammar: one to change, with no problems, as the builder\'s own - with an empty input, the result saying how to start', async () => {
+		assert.deepEqual(IxmlParser.parse(IxmlBuilder.starterGrammar).problems, []);
+		try {
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, IxmlBuilder.emptyGrammar, 'test grammar');
+			const grammar = vscode.Uri.from({ scheme: 'ixml-builder', path: '/new-test_grammar/(ixml) test grammar' });
+			assert.strictEqual((await vscode.workspace.openTextDocument(grammar)).getText(), IxmlBuilder.starterGrammar);
+			for (let i = 0; i < 100 && !IxmlBuilder.resultFor(grammar)?.includes('empty'); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+			assert.strictEqual(IxmlBuilder.resultFor(grammar),
+				'<!-- Invisible XML: the input is empty - type some in (ixml input) test grammar, or start from an example: Invisible XML: New Grammar from Example... -->\n');
+		} finally {
+			await closeBuilder();
+		}
+	});
+
+	test('in an ixml editor\'s title bar: the builder - for the builder\'s own grammar, Save Grammar As - and in its More Actions menu, the examples and loading the input', () => {
+		const manifest = vscode.extensions.getExtension('deltaxml.xslt-xpath')!.packageJSON;
+		const title = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).filter((m) => m.when.includes('resourceLangId == ixml'));
+		assert.deepEqual(title.map((m) => [m.command, m.group]), [[IxmlBuilder.openCommand, 'navigation'], [IxmlBuilder.saveGrammarCommand, 'navigation'],
+			[IxmlBuilder.exampleCommand, '1_ixml@1'], [IxmlBuilder.chooseSampleCommand, '1_ixml@2']]);
+	});
+
 });
