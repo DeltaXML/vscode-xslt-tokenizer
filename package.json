@@ -52,6 +52,7 @@
 		"Testing"
 	],
 	"activationEvents": [
+		"onWebviewPanel:ixmlReference",
 		"onLanguage:xml",
 		"onLanguage:bpmn",
 		"onCommand:workbench.action.tasks.runTask",
@@ -235,6 +236,12 @@
 				"command": "xslt-xpath.ixmlChooseSample",
 				"title": "Load the Grammar Builder's Input from a File...",
 				"category": "Invisible XML"
+			},
+			{
+				"command": "xslt-xpath.ixmlShowReference",
+				"title": "Show Syntax Reference",
+				"category": "Invisible XML",
+				"icon": "$(book)"
 			},
 			{
 				"command": "xslt-xpath.ixmlSaveGrammarAs",
@@ -727,6 +734,11 @@
 					"command": "xslt-xpath.ixmlSaveGrammarAs",
 					"when": "resourceLangId == ixml && resourceScheme == ixml-builder",
 					"group": "navigation"
+				},
+				{
+					"command": "xslt-xpath.ixmlShowReference",
+					"when": "resourceLangId == ixml || resourceScheme == ixml-builder",
+					"group": "navigation@9"
 				},
 				{
 					"command": "xslt-xpath.ixmlNewFromExample",

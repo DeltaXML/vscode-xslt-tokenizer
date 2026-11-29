@@ -1,0 +1,90 @@
+<h1>Invisible XML syntax</h1>
+
+<h2>Rules</h2>
+<table>
+	<tr><td><code>date: day, " ", month.</code></td><td>a rule: its name, <code>:</code> (or <code>=</code>), what it matches, and <code>.</code></td></tr>
+	<tr><td>the first rule</td><td>the root: the XML's document element</td></tr>
+	<tr><td><code>a, b</code></td><td><code>a</code> then <code>b</code></td></tr>
+	<tr><td><code>a; b</code> &nbsp; <code>a | b</code></td><td><code>a</code> or <code>b</code></td></tr>
+	<tr><td><code>(a; b), c</code></td><td>brackets group</td></tr>
+	<tr><td><code>a: ; "x".</code></td><td>an empty alternative matches nothing - here, <code>a</code> is optional</td></tr>
+	<tr><td><code>{ a comment }</code></td><td>comments can go anywhere between rules and terms, and nest</td></tr>
+	<tr><td><code>ixml version "1.0".</code></td><td>optional, at the start - <code>"1.1"</code> for renaming</td></tr>
+</table>
+
+<h2>Repeats</h2>
+<table>
+	<tr><td><code>a?</code></td><td>optional: none or one</td></tr>
+	<tr><td><code>a*</code></td><td>none or more</td></tr>
+	<tr><td><code>a+</code></td><td>one or more</td></tr>
+	<tr><td><code>a**","</code></td><td>none or more, separated by commas</td></tr>
+	<tr><td><code>a++","</code></td><td>one or more, separated by commas</td></tr>
+</table>
+
+<h2>Characters</h2>
+<table>
+	<tr><td><code>"abc"</code> &nbsp; <code>'abc'</code></td><td>a string - no escapes: double the quote to include it, <code>"say ""hi"""</code></td></tr>
+	<tr><td><code>#a</code></td><td>a character by its hex code point - here a line feed</td></tr>
+	<tr><td><code>["a"-"z"; "_"; #30-#39]</code></td><td>one character in the set - members separated by <code>;</code> or <code>|</code>; a string in a set is any one of its characters</td></tr>
+	<tr><td><code>[L; Nd]</code></td><td>Unicode classes in a set: here letters or decimal digits</td></tr>
+	<tr><td><code>~["," ; #a]</code></td><td>one character <em>not</em> in the set</td></tr>
+	<tr><td><code>~[]</code></td><td>any character</td></tr>
+</table>
+<table class="compact">
+	<tr><th>Code</th><th>Character</th><th>Code</th><th>Character</th></tr>
+	<tr><td><code>#9</code></td><td>tab</td><td><code>#20</code></td><td>space</td></tr>
+	<tr><td><code>#a</code></td><td>line feed</td><td><code>#a0</code></td><td>no-break space</td></tr>
+	<tr><td><code>#d</code></td><td>carriage return</td><td><code>#22</code> &nbsp; <code>#27</code></td><td><code>"</code> &nbsp; <code>'</code></td></tr>
+</table>
+<p class="tip">Type <code>#</code> in the grammar for these and more - or <code>#</code> and a name, e.g. <code>#degree</code>.</p>
+<table class="compact">
+	<tr><th>Class</th><th></th><th>Class</th><th></th></tr>
+	<tr><td><code>L</code></td><td>letter: <code>Lu</code> upper case, <code>Ll</code> lower case</td><td><code>P</code></td><td>punctuation: <code>Pd</code> dash, <code>Ps</code>/<code>Pe</code> brackets</td></tr>
+	<tr><td><code>N</code></td><td>number: <code>Nd</code> decimal digit</td><td><code>S</code></td><td>symbol: <code>Sm</code> maths, <code>Sc</code> currency</td></tr>
+	<tr><td><code>Z</code></td><td>separator: <code>Zs</code> space</td><td><code>C</code></td><td>other: <code>Cc</code> control, e.g. tab and line feed</td></tr>
+</table>
+
+<h2>Marks: what goes in the XML</h2>
+<table>
+	<tr><th colspan="2">On a rule, or where it's used</th></tr>
+	<tr><td><code>date: ...</code> &nbsp; <code>^date</code></td><td>an element</td></tr>
+	<tr><td><code>@day: ...</code></td><td>an attribute of the element it's in - its value is all the text it matched</td></tr>
+	<tr><td><code>-digit: ...</code></td><td>hidden: no element, but what it matched is kept, in the element it's in</td></tr>
+	<tr><td><code>date: @day, ...</code></td><td>a mark where a rule is used overrides the rule's own</td></tr>
+	<tr><th colspan="2">On characters</th></tr>
+	<tr><td><code>"x"</code> &nbsp; <code>^"x"</code></td><td>kept, as text</td></tr>
+	<tr><td><code>-"x"</code> &nbsp; <code>-#a</code> &nbsp; <code>-[" -."]</code></td><td>dropped: matched, but not in the XML</td></tr>
+	<tr><th colspan="2">Adding and renaming</th></tr>
+	<tr><td><code>+"T"</code> &nbsp; <code>+#a</code></td><td>inserted: in the XML, though not in the input</td></tr>
+	<tr><td><code>time>from</code></td><td>ixml 1.1: named <code>from</code> in the XML - where it's used, or on the rule</td></tr>
+</table>
+<p class="tip">To leave characters out of the XML, mark the characters: <code>-separator: -[" -."].</code> - a <code>-</code> on the
+	rule alone only leaves out its element, so the characters are still in the text.</p>
+
+<h2>Patterns</h2>
+<table>
+	<tr><td><code>lines: line++-#a, -#a?.</code></td><td>lines - with or without a line end after the last</td></tr>
+	<tr><td><code>-eol: -#d?, -#a.</code></td><td>a line end, LF or CR LF - and exclude <code>#d</code> too in sets such as <code>~[#a; #d]</code></td></tr>
+	<tr><td><code>-s: -[" "; #9]*.</code></td><td>optional spaces and tabs, left out</td></tr>
+	<tr><td><code>number: ["0"-"9"]+.</code></td><td>a number, as an element with its digits</td></tr>
+	<tr><td><code>@name: ~[",;" ; #a]+.</code></td><td>text up to a delimiter, as an attribute</td></tr>
+</table>
+
+<h2>Ambiguity</h2>
+<p>A parse is ambiguous when the input can be matched in more than one way: the builder marks where, and the rules
+	that can match it. Common causes:</p>
+<ul>
+	<li>two rules that can both match the same character - e.g. a rule ending with an optional line end, used in
+		<code>line++-#a</code>: the line end can be the line's or the separator</li>
+	<li>a repeat of something that can itself repeat - e.g. <code>item*</code> with <code>item: [L]+.</code>:
+		<code>ab</code> is one item or two. Make one of them single, or separate the items</li>
+	<li>an expression such as <code>expr: expr, "+", expr.</code> - give each level of precedence its own rule, as in
+		the <strong>Arithmetic</strong> example</li>
+</ul>
+
+<h2>In the builder</h2>
+<ul>
+	<li>Click in the input or output to highlight the matching part of the other, and its rule in the grammar</li>
+	<li>Hover over a rule's name for the shape of the XML it makes; in the input, for the path to it in the XML</li>
+	<li><strong>Invisible XML: New Grammar from Example...</strong> - examples to start from, each with a comment on what it shows</li>
+</ul>

@@ -12,6 +12,7 @@ import { IxmlBuilder, IxmlParseResult } from '../../src/ixmlBuilder';
 import { SaxonLib } from '../../src/saxonLib';
 import { IxmlMapping, IxmlNode } from '../../src/ixmlMapping';
 import { IxmlParser } from '../../src/ixmlParser';
+import { IxmlReference } from '../../src/ixmlReference';
 import * as cp from 'child_process';
 
 const failedTree = '<failed xmlns:ixml="http://invisiblexml.org/NS" ixml:state="failed"><line>2</line><column>4</column><pos>18</pos><unexpected>a</unexpected>' +
@@ -21,6 +22,7 @@ const failedTree = '<failed xmlns:ixml="http://invisiblexml.org/NS" ixml:state="
 // the builder's documents saved - so closing them doesn't ask - and closed, with any files in the folder, and the window
 // back to one editor group
 const closeBuilder = async (dir?: string) => {
+	IxmlReference.closeQuietly();
 	for (const document of vscode.workspace.textDocuments.filter((d) => d.uri.scheme === 'ixml-builder' && d.isDirty)) {
 		await document.save();
 	}
@@ -105,12 +107,17 @@ suite('Invisible XML: grammar builder', () => {
 			assert.include(await waitFor((r) => r.includes('<dates>')), '<dates>\n  <date day=\'12\' month=\'March\'/>\n  <date day=\'3\' month=\'May\'/>\n</dates>');
 			const input = IxmlBuilder.inputFor(grammar)!;
 			assert.strictEqual(IxmlBuilder.label(input), '(ixml input) dates');
-			// the layout: the grammar above the input, on the left, and the output on the right
+			// the layout: the grammar above the input, on the left, and the output above the syntax reference, on the right -
+			// a webview's tab there a moment after it's made
+			for (let i = 0; i < 100 && !vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => t.label === '(ixml reference)'); i++) {
+				await new Promise((r) => setTimeout(r, 20));
+			}
 			const groups = vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label));
-			assert.lengthOf(groups, 3);
+			assert.lengthOf(groups, 4);
 			assert.include(groups[0], 'dates.ixml');
 			assert.include(groups[1], '(ixml input) dates');
 			assert.include(groups[2], '(ixml output) dates');
+			assert.include(groups[3], '(ixml reference)');
 			const resultEditor = vscode.window.visibleTextEditors.find((e) => e.document.uri.scheme === IxmlBuilder.scheme);
 			assert.strictEqual(resultEditor?.document.languageId, 'xml');
 			// a change to the input: parsed again, and the failure shown in it
@@ -245,6 +252,47 @@ suite('Invisible XML: highlighting between the input, output and grammar', () =>
 	});
 });
 
+suite('Invisible XML: syntax reference', () => {
+	const labels = () => vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label));
+	// a webview's tab is there a moment after it's made
+	const referenceShown = async () => {
+		for (let i = 0; i < 100 && !labels().flat().includes('(ixml reference)'); i++) {
+			await new Promise((r) => setTimeout(r, 20));
+		}
+	};
+
+	test('beside the output when the builder opens - closed, not shown again until Show Syntax Reference; its page from the theme', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		try {
+			await IxmlReference.want();
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'dates');
+			await referenceShown();
+			assert.lengthOf(labels(), 4);
+			assert.include(labels()[3], '(ixml reference)');
+			assert.isTrue(IxmlReference.isOpen);
+			// closed by the user: the builder opens without it
+			await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputWebview));
+			assert.isFalse(IxmlReference.wanted);
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'dates');
+			assert.lengthOf(labels(), 3);
+			assert.isFalse(labels().flat().includes('(ixml reference)'));
+			// shown again, in the builder's layout
+			await vscode.commands.executeCommand(IxmlReference.showCommand);
+			await referenceShown();
+			assert.isTrue(IxmlReference.wanted);
+			assert.lengthOf(labels(), 4);
+			assert.include(labels()[3], '(ixml reference)');
+			const html = IxmlReference.html();
+			assert.include(html, 'Invisible XML syntax');
+			assert.include(html, 'Content-Security-Policy');
+			assert.include(html, 'var(--vscode-editor-font-family)');
+		} finally {
+			await closeBuilder();
+			await IxmlReference.want();
+		}
+	});
+});
+
 suite('Invisible XML: where an ambiguous parse differs', () => {
 	test('the characters the two ways give to different rules - here a line end, to newline or url - with each rule\'s terminal that can match it, in the grammar', async () => {
 		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-ambiguity-')));
@@ -348,7 +396,7 @@ suite('Invisible XML: example grammars', () => {
 		const manifest = vscode.extensions.getExtension('deltaxml.xslt-xpath')!.packageJSON;
 		const title = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).filter((m) => m.when.includes('resourceLangId == ixml'));
 		assert.deepEqual(title.map((m) => [m.command, m.group]), [[IxmlBuilder.openCommand, 'navigation'], [IxmlBuilder.saveGrammarCommand, 'navigation'],
-			[IxmlBuilder.exampleCommand, '1_ixml@1'], [IxmlBuilder.chooseSampleCommand, '1_ixml@2']]);
+			[IxmlReference.showCommand, 'navigation@9'], [IxmlBuilder.exampleCommand, '1_ixml@1'], [IxmlBuilder.chooseSampleCommand, '1_ixml@2']]);
 	});
 
 });

@@ -93,6 +93,7 @@ import { IxmlNavigation } from './ixmlNavigation';
 import { IxmlHover } from './ixmlHover';
 import { IxmlBuilder } from './ixmlBuilder';
 import { IxmlEditing } from './ixmlEditing';
+import { IxmlReference } from './ixmlReference';
 import { XsltDebug, XsltDebugAdapterFactory, XsltDebugConfigurationProvider, XsltDebugExitCodes, XsltDebugOutputs, XsltDebugProblems, XsltEvaluatableExpressionProvider, XsltInlineValuesProvider } from './xsltDebug';
 import { XsltNodeRules } from './xsltNodeRules';
 import { XsltEmptySteps } from './xsltEmptySteps';
@@ -1907,6 +1908,7 @@ export function activate(context: vscode.ExtensionContext) {
 	IxmlHover.activate(context);
 	IxmlBuilder.activate(context);
 	IxmlEditing.activate(context);
+	IxmlReference.activate(context);
 
 	const xpathDiagnosticsCollection = vscode.languages.createDiagnosticCollection('xpath');
 	const xpathSemanticTokensProvider = new XPathSemanticTokensProvider(xpathDiagnosticsCollection);

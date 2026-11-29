@@ -20,6 +20,7 @@ import { IxmlNavigation } from './ixmlNavigation';
 import { IxmlParser } from './ixmlParser';
 import { IxmlToken, IxmlTokenType } from './ixmlLexer';
 import { IxmlBuilderFiles } from './ixmlBuilderFiles';
+import { IxmlReference } from './ixmlReference';
 import * as crypto from 'crypto';
 
 // where an input can be parsed more than one way: the rule, what it matched, and its ways - and where the first two
@@ -134,6 +135,7 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			vscode.commands.registerCommand(IxmlBuilder.chooseSampleCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.loadInput(uri, file)),
 			vscode.commands.registerCommand(IxmlBuilder.exampleCommand, (name?: string, newName?: string) => builder.newFromExample(name, newName)),
 			vscode.commands.registerCommand(IxmlBuilder.saveGrammarCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.saveGrammarAs(uri, file)),
+			vscode.commands.registerCommand(IxmlReference.showCommand, () => builder.showReference()),
 			vscode.workspace.onDidChangeTextDocument((event) => builder.changedDocument(event.document, false)),
 			vscode.workspace.onDidSaveTextDocument((document) => builder.changedDocument(document, true)),
 			vscode.workspace.onDidCloseTextDocument((document) => {
@@ -287,7 +289,10 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			return;
 		}
 		const session = this.start(grammar, inputFrom ? fs.readFileSync(inputFrom.fsPath, 'utf8') : inputText);
-		await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ groups: [{}, {}], size: 0.5 }, { size: 0.5 }] });
+		// the grammar above the input; the output - above the syntax reference, unless that was closed
+		const reference = IxmlReference.wanted;
+		const right = reference ? { groups: [{ size: 0.6 }, { size: 0.4 }], size: 0.5 } : { size: 0.5 };
+		await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ groups: [{}, {}], size: 0.5 }, right] });
 		await vscode.window.showTextDocument(grammar, { viewColumn: vscode.ViewColumn.One, preview: false });
 		await vscode.window.showTextDocument(session.sample, { viewColumn: vscode.ViewColumn.Two, preview: false, preserveFocus: true });
 		const resultDocument = await vscode.workspace.openTextDocument(session.result);
@@ -295,6 +300,23 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			await vscode.languages.setTextDocumentLanguage(resultDocument, 'xml');
 		}
 		await vscode.window.showTextDocument(session.result, { viewColumn: vscode.ViewColumn.Three, preview: false, preserveFocus: true });
+		if (reference) {
+			await IxmlReference.show(vscode.ViewColumn.Four, true);
+		}
+	}
+
+	// the syntax reference shown again: in the builder's layout, for the active editor's builder - or the last opened -
+	// or, with no builder open, beside the active editor
+	private async showReference() {
+		const active = vscode.window.activeTextEditor?.document.uri.toString();
+		const sessions = [...this.sessions.values()];
+		const session = sessions.find((s) => [s.grammar, s.sample, s.result].some((u) => u.toString() === active)) ?? sessions[sessions.length - 1];
+		if (session) {
+			await IxmlReference.want();
+			await this.open(session.grammar);
+		} else {
+			await IxmlReference.show(vscode.ViewColumn.Beside, false);
+		}
 	}
 
 	// a grammar to start from, in the builder's own documents - an example, with its sample as the input, or a new one:
