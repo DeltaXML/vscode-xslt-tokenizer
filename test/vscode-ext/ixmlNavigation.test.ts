@@ -106,3 +106,31 @@ suite('Invisible XML: navigation and hover', () => {
 		assert.include(g.contents.map((c) => (c as vscode.MarkdownString).value).join('\n'), 'Here by its mark - the rule is an attribute');
 	});
 });
+
+suite('Invisible XML: character hovers and folding', () => {
+	test('hover on an encoded character: its code point, the character if it\'s visible, a name for some, and its class - and on a set\'s class', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-hover-'));
+		const file = path.join(dir, 'chars.ixml');
+		fs.writeFileSync(file, 'a: #a0, #41, [Nd; #1F600].');
+		const document = await vscode.workspace.openTextDocument(file);
+		const hover = async (find: string) => {
+			const [h] = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', document.uri, document.positionAt(document.getText().indexOf(find) + 1));
+			return h.contents.map((c) => (c as vscode.MarkdownString).value).join('\n');
+		};
+		assert.strictEqual(await hover('#a0'), 'U+00A0 - no-break space - Zs: space separator');
+		// a name from the Unicode Character Database
+		assert.strictEqual(await hover('#41'), 'U+0041 `A` - latin capital letter a - Lu: uppercase letter');
+		assert.strictEqual(await hover('#1F600'), 'U+1F600 `😀` - So: other symbol');
+		assert.strictEqual(await hover('Nd'), 'Unicode class `Nd`: decimal digit');
+	});
+
+	test('folding: a rule on more than one line, and a comment', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-folding-'));
+		const file = path.join(dir, 'fold.ixml');
+		fs.writeFileSync(file, '{ a comment\n  on two lines }\nmonth: "January";\n       "February".\nday: "1".\n');
+		const document = await vscode.workspace.openTextDocument(file);
+		const ranges = await vscode.commands.executeCommand<vscode.FoldingRange[]>('vscode.executeFoldingRangeProvider', document.uri);
+		assert.deepEqual(ranges.map((r) => [r.start, r.end, r.kind]), [[0, 1, vscode.FoldingRangeKind.Comment], [2, 3, undefined]]);
+	});
+});

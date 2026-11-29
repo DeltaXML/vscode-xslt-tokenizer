@@ -33,9 +33,13 @@ export class IxmlDiagnostics {
 	public static diagnostics(document: vscode.TextDocument): vscode.Diagnostic[] {
 		return IxmlNavigation.grammar(document).problems.map((problem) => {
 			const range = new vscode.Range(document.positionAt(problem.start), document.positionAt(problem.end));
-			const diagnostic = new vscode.Diagnostic(range, problem.message, problem.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+			const severity = problem.severity === 'error' ? vscode.DiagnosticSeverity.Error : problem.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Information;
+			const diagnostic = new vscode.Diagnostic(range, problem.message, severity);
 			diagnostic.source = XsltTokenDiagnostics.source;
-			if (/isn't used by the first rule/.test(problem.message)) {
+			if (problem.code) {
+				diagnostic.code = problem.code;
+			}
+			if (problem.code === 'unused-rule') {
 				diagnostic.tags = [vscode.DiagnosticTag.Unnecessary];
 			}
 			return diagnostic;

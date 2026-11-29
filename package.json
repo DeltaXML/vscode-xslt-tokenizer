@@ -64,6 +64,9 @@
 	"main": "./out/src/extension.js",
 	"contributes": {
 		"configurationDefaults": {
+			"[ixml]": {
+				"editor.wordBasedSuggestions": "off"
+			},
 			"[xslt]": {
 				"editor.defaultFormatter": "deltaxml.xslt-xpath",
 				"editor.formatOnSaveMode": "file",

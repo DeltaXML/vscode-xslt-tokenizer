@@ -8,8 +8,9 @@
  *  DeltaXML Ltd.
  */
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import { IxmlSerialization, IxmlTokenType } from './ixmlLexer';
-import { IxmlAlt, IxmlFactor, IxmlGrammar, IxmlRule, IxmlTerm } from './ixmlParser';
+import { IxmlAlt, IxmlFactor, IxmlGrammar, IxmlRule, IxmlTerm, ixmlClasses } from './ixmlParser';
 import { IxmlNavigation } from './ixmlNavigation';
 
 // how often a child is in an element: once, perhaps, any number of times, or at least once
@@ -31,12 +32,80 @@ export interface IxmlShape {
 export class IxmlHover implements vscode.HoverProvider {
 
 	public static activate(context: vscode.ExtensionContext) {
-		context.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'ixml' }, new IxmlHover()));
+		IxmlHover.namesFile = vscode.Uri.joinPath(context.extensionUri, 'xslt-resources', 'ixml', 'unicode-chars.json').fsPath;
+		context.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'ixml' }, new IxmlHover()),
+			vscode.languages.registerFoldingRangeProvider({ language: 'ixml' }, { provideFoldingRanges: (document) => IxmlHover.foldingRanges(document) }));
+	}
+
+	// a rule on more than one line, and a comment
+	public static foldingRanges(document: vscode.TextDocument): vscode.FoldingRange[] {
+		const grammar = IxmlNavigation.grammar(document);
+		const ranges: vscode.FoldingRange[] = [];
+		const add = (start: number, end: number, kind?: vscode.FoldingRangeKind) => {
+			const first = document.positionAt(start).line;
+			const last = document.positionAt(end).line;
+			if (last > first) {
+				ranges.push(new vscode.FoldingRange(first, last, kind));
+			}
+		};
+		grammar.rules.forEach((rule) => add(rule.start, rule.end));
+		grammar.tokens.filter((t) => t.type === IxmlTokenType.Comment).forEach((t) => add(t.start, t.end, vscode.FoldingRangeKind.Comment));
+		return ranges.sort((a, b) => a.start - b.start);
+	}
+
+	// character names from the Unicode Character Database, for a selection of characters (see ThirdPartyNotices.txt),
+	// by code point - read when first needed
+	private static namesFile: string | undefined;
+	private static names: { [codePoint: string]: string } | undefined;
+
+	private static nameOf(codePoint: number): string | undefined {
+		if (!IxmlHover.names) {
+			try {
+				IxmlHover.names = IxmlHover.namesFile ? JSON.parse(fs.readFileSync(IxmlHover.namesFile, 'utf8')) : {};
+			} catch {
+				IxmlHover.names = {};
+			}
+		}
+		return IxmlHover.names![String(codePoint)] ?? IxmlHover.characterNames[codePoint];
+	}
+
+	// the invisible and easily confused characters, by name - for when the names file hasn't one
+	private static readonly characterNames: { [codePoint: number]: string } = {
+		0x9: 'tab', 0xA: 'line feed', 0xD: 'carriage return', 0x20: 'space', 0x85: 'next line', 0xA0: 'no-break space', 0xAD: 'soft hyphen',
+		0x2002: 'en space', 0x2003: 'em space', 0x2009: 'thin space', 0x200B: 'zero width space', 0x200C: 'zero width non-joiner', 0x200D: 'zero width joiner',
+		0x2010: 'hyphen', 0x2011: 'non-breaking hyphen', 0x2013: 'en dash', 0x2014: 'em dash', 0x2018: 'left single quotation mark', 0x2019: 'right single quotation mark',
+		0x201C: 'left double quotation mark', 0x201D: 'right double quotation mark', 0x2028: 'line separator', 0x2029: 'paragraph separator', 0x202F: 'narrow no-break space',
+		0x2060: 'word joiner', 0x3000: 'ideographic space', 0xFEFF: 'zero width no-break space (byte order mark)', 0xFFFD: 'replacement character'
+	};
+
+	// an encoded character, e.g. #a0: the character, its code point and Unicode class - and its name, for some
+	public static describeCharacter(hex: string): string | undefined {
+		const codePoint = parseInt(hex.replace(/^#/, ''), 16);
+		if (isNaN(codePoint) || codePoint > 0x10FFFF) {
+			return undefined;
+		}
+		const code = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+		if (codePoint >= 0xD800 && codePoint <= 0xDFFF) {
+			return `${code} - a surrogate, not a character`;
+		}
+		const ch = String.fromCodePoint(codePoint);
+		const category = Object.keys(ixmlClasses).filter((c) => c.length === 2 && c !== 'LC').find((c) => new RegExp(`^\\p{${c}}$`, 'u').test(ch));
+		const name = IxmlHover.nameOf(codePoint);
+		const visible = category && /^[LMNPS]/.test(category) ? ` \`${ch === '`' ? '` ` `' : ch}\`` : '';
+		return `${code}${visible}${name ? ` - ${name}` : ''}${category ? ` - ${category}: ${ixmlClasses[category]}` : ''}`;
 	}
 
 	public provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
 		const offset = document.offsetAt(position);
 		const grammar = IxmlNavigation.grammar(document);
+		// an encoded character or a set's class
+		const other = grammar.tokens.find((t) => (t.type === IxmlTokenType.Hex || t.type === IxmlTokenType.Class) && t.start <= offset && offset <= t.end);
+		if (other) {
+			const value = document.getText().substring(other.start, other.end);
+			const range = new vscode.Range(document.positionAt(other.start), document.positionAt(other.end));
+			const description = other.type === IxmlTokenType.Hex ? IxmlHover.describeCharacter(value) : ixmlClasses[value] ? `Unicode class \`${value}\`: ${ixmlClasses[value]}` : undefined;
+			return description ? new vscode.Hover(new vscode.MarkdownString(description), range) : undefined;
+		}
 		const token = grammar.tokens.find((t) => t.type === IxmlTokenType.Name && t.role && t.start <= offset && offset <= t.end);
 		if (!token) {
 			return undefined;

@@ -52,6 +52,7 @@ The [step-through XSLT debugger](https://deltaxml.github.io/vscode-xslt-xpath/de
       <a href="https://www.saxonica.com/html/documentation13/changes/v13/xslt40.html">Saxon 13</a></li>
       <li><a href="https://github.com/xspec/xspec">XSpec</a> - first-class language intelligence</li>
       <li><a href="https://deltaxml.github.io/vscode-xslt-xpath/schematron.html">Schematron</a>, checked as SchXslt2 runs it</li>
+      <li><a href="https://deltaxml.github.io/vscode-xslt-xpath/invisible-xml.html">Invisible XML</a> grammars, with a live grammar builder</li>
       <li>SaxonJS interactive extensions (IXSL)</li>
       <li>Open <a href="https://deltaxml.github.io/vscode-xslt-xpath/xpath-queries.html">XPath editor</a> for the active XML file</li>
       <li>Fast semantic highlighting</li>

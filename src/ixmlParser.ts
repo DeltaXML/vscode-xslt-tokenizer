@@ -18,8 +18,14 @@ export interface IxmlProblem {
 	start: number;
 	end: number;
 	message: string;
-	severity: 'error' | 'warning';
+	severity: 'error' | 'warning' | 'information';
+	// for quick fixes: what the problem is, and the name it's about
+	code?: IxmlProblemCode;
+	name?: string;
 }
+
+export type IxmlProblemCode = 'undefined-rule' | 'duplicate-rule' | 'root-attribute' | 'unused-rule' | 'unmatchable-rule' | 'unknown-class' |
+	'terminal-attribute' | 'unknown-version' | 'renaming-version';
 
 export interface IxmlNonterminal { kind: 'nonterminal'; name: IxmlToken; alias?: IxmlToken; serialized: IxmlSerialization }
 export interface IxmlLiteral { kind: 'literal'; token: IxmlToken; mark?: IxmlToken }
@@ -51,8 +57,17 @@ export interface IxmlGrammar {
 }
 
 // the Unicode general categories a set's class may be - and LC, cased letters, which CoffeeFilter accepts
-const classes = new Set(['L', 'LC', 'Lu', 'Ll', 'Lt', 'Lm', 'Lo', 'M', 'Mn', 'Mc', 'Me', 'N', 'Nd', 'Nl', 'No', 'P', 'Pc', 'Pd', 'Ps', 'Pe', 'Pi', 'Pf', 'Po',
-	'Z', 'Zs', 'Zl', 'Zp', 'S', 'Sm', 'Sc', 'Sk', 'So', 'C', 'Cc', 'Cf', 'Co', 'Cn', 'Cs']);
+export const ixmlClasses: { [code: string]: string } = {
+	L: 'letter', LC: 'cased letter: Lu, Ll or Lt', Lu: 'uppercase letter', Ll: 'lowercase letter', Lt: 'titlecase letter', Lm: 'modifier letter', Lo: 'other letter',
+	M: 'mark', Mn: 'non-spacing mark', Mc: 'spacing combining mark', Me: 'enclosing mark',
+	N: 'number', Nd: 'decimal digit', Nl: 'letter number, e.g. Roman numerals', No: 'other number, e.g. ½',
+	P: 'punctuation', Pc: 'connector punctuation, e.g. _', Pd: 'dash', Ps: 'opening punctuation, e.g. (', Pe: 'closing punctuation, e.g. )',
+	Pi: 'initial quote', Pf: 'final quote', Po: 'other punctuation',
+	S: 'symbol', Sm: 'math symbol', Sc: 'currency symbol', Sk: 'modifier symbol', So: 'other symbol',
+	Z: 'separator', Zs: 'space separator', Zl: 'line separator', Zp: 'paragraph separator',
+	C: 'other', Cc: 'control character', Cf: 'format character', Co: 'private use', Cn: 'unassigned', Cs: 'surrogate'
+};
+const classes = new Set(Object.keys(ixmlClasses));
 
 const describe: { [type: number]: string } = {
 	[T.Name]: 'a name', [T.Keyword]: 'a name', [T.String]: 'a string', [T.Hex]: 'a hex character', [T.Class]: 'a character class', [T.Mark]: 'a mark',
@@ -134,7 +149,7 @@ export class IxmlParser {
 		this.expect(T.Period, '\'.\' to end the prolog');
 		const value = IxmlParser.valueOf(this.text, version);
 		if (value !== '1.0' && value !== '1.1') {
-			this.warning(version, `ixml version ${value} isn't known: the versions are "1.0" and "1.1" - the result is marked ixml:state="version-mismatch"`);
+			this.warning(version, `ixml version ${value} isn't known: the versions are "1.0" and "1.1" - the result is marked ixml:state="version-mismatch"`, 'unknown-version');
 		}
 		return value;
 	}
@@ -218,7 +233,7 @@ export class IxmlParser {
 			return { kind: 'nonterminal', name: t, ...(alias ? { alias } : {}), serialized: t.serialized ?? 'element' };
 		}
 		if (mark && this.textOf(mark) === '@' && t && [T.String, T.Hex, T.OpenSet, T.Exclusion].includes(t.type)) {
-			this.error(mark, 'A terminal can\'t be an attribute: its mark may be \'^\' (kept) or \'-\' (hidden)');
+			this.error(mark, 'A terminal can\'t be an attribute: its mark may be \'^\' (kept) or \'-\' (hidden)', 'terminal-attribute');
 		}
 		if (t?.type === T.String || t?.type === T.Hex) {
 			this.next();
@@ -276,7 +291,7 @@ export class IxmlParser {
 		if (t?.type === T.Class) {
 			this.next();
 			if (!classes.has(this.textOf(t))) {
-				this.error(t, `'${this.textOf(t)}' isn't a Unicode character class - e.g. L (letters), Lu, Nd (digits), P, Zs`);
+				this.error(t, `'${this.textOf(t)}' isn't a Unicode character class - e.g. L (letters), Lu, Nd (digits), P, Zs`, 'unknown-class', this.textOf(t));
 			}
 			return;
 		}
@@ -335,14 +350,21 @@ export class IxmlParser {
 		for (const rule of grammar.rules) {
 			const first = byName.get(rule.name);
 			if (first) {
-				grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'error', message: `The rule '${rule.name}' is already defined, on line ${IxmlParser.lineOf(text, first.nameToken.start)}` });
+				grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'error', message: `The rule '${rule.name}' is already defined, on line ${IxmlParser.lineOf(text, first.nameToken.start)}`, code: 'duplicate-rule', name: rule.name });
 			} else {
 				byName.set(rule.name, rule);
 			}
 		}
+		// renaming (name>alias) is ixml 1.1: CoffeeFilter allows it in a 1.0 grammar, other processors may not
+		if (grammar.version === '1.0') {
+			const rename = grammar.tokens.find((t) => t.type === T.Rename);
+			if (rename) {
+				grammar.problems.push({ ...IxmlParser.span(rename), severity: 'information', message: 'Renaming (name>alias) is ixml 1.1, but the grammar says it\'s version 1.0: CoffeeFilter allows it - other processors may not', code: 'renaming-version' });
+			}
+		}
 		const root = grammar.rules[0];
 		if (root?.serialized === 'attribute') {
-			grammar.problems.push({ ...IxmlParser.span(root.nameToken), severity: 'error', message: `The first rule, '${root.name}', is the root: it's the document element, so can't be an attribute` });
+			grammar.problems.push({ ...IxmlParser.span(root.nameToken), severity: 'error', message: `The first rule, '${root.name}', is the root: it's the document element, so can't be an attribute`, code: 'root-attribute', name: root.name });
 		}
 		// the nonterminals of each rule - their names - and of one with a syntax error, the names the lexer found in it
 		const inAlts = (alts: IxmlAlt[]): IxmlToken[] => alts.flatMap((alt) => alt.flatMap((term) => [term.factor, ...(term.separator ? [term.separator] : [])]))
@@ -353,7 +375,7 @@ export class IxmlParser {
 			for (const name of nonterminals(rule)) {
 				const value = text.substring(name.start, name.end);
 				if (!byName.has(value)) {
-					grammar.problems.push({ ...IxmlParser.span(name), severity: 'error', message: `No rule is named '${value}'` });
+					grammar.problems.push({ ...IxmlParser.span(name), severity: 'error', message: `No rule is named '${value}'`, code: 'undefined-rule', name: value });
 				}
 			}
 		}
@@ -372,7 +394,7 @@ export class IxmlParser {
 			}
 			for (const rule of byName.values()) {
 				if (!used.has(rule.name)) {
-					grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'warning', message: `The rule '${rule.name}' isn't used by the first rule, '${root.name}', or the rules it uses` });
+					grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'warning', message: `The rule '${rule.name}' isn't used by the first rule, '${root.name}', or the rules it uses`, code: 'unused-rule', name: rule.name });
 				}
 			}
 		}
@@ -403,7 +425,7 @@ export class IxmlParser {
 		}
 		for (const rule of parsed) {
 			if (!matches.has(rule.name)) {
-				grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'warning', message: `The rule '${rule.name}' can't match any input: each alternative needs a rule that can't match, e.g. itself` });
+				grammar.problems.push({ ...IxmlParser.span(rule.nameToken), severity: 'warning', message: `The rule '${rule.name}' can't match any input: each alternative needs a rule that can't match, e.g. itself`, code: 'unmatchable-rule', name: rule.name });
 			}
 		}
 	}
@@ -478,12 +500,12 @@ export class IxmlParser {
 		}
 	}
 
-	private error(at: { start: number, end: number } | undefined, message: string) {
-		this.problems.push({ ...this.at(at), message, severity: 'error' });
+	private error(at: { start: number, end: number } | undefined, message: string, code?: IxmlProblemCode, name?: string) {
+		this.problems.push({ ...this.at(at), message, severity: 'error', ...(code ? { code } : {}), ...(name ? { name } : {}) });
 	}
 
-	private warning(at: { start: number, end: number }, message: string) {
-		this.problems.push({ ...this.at(at), message, severity: 'warning' });
+	private warning(at: { start: number, end: number }, message: string, code?: IxmlProblemCode) {
+		this.problems.push({ ...this.at(at), message, severity: 'warning', ...(code ? { code } : {}) });
 	}
 
 	// a problem's span - at the end, the last character
