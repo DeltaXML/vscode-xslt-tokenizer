@@ -2288,7 +2288,11 @@
 				"extensions": [
 					".ixml"
 				],
-				"configuration": "./ixml-language-configuration.json"
+				"configuration": "./ixml-language-configuration.json",
+				"icon": {
+					"light": "./resources/icons/ixml.svg",
+					"dark": "./resources/icons/ixml.svg"
+				}
 			},
 			{
 				"id": "bpmn",
