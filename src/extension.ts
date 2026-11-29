@@ -88,6 +88,7 @@ import { RedHatXml } from './redHatXml';
 import { XmlCompletions } from './xmlCompletions';
 import { XmlSemanticTokens } from './xmlSemanticTokens';
 import { IxmlSemanticTokens } from './ixmlSemanticTokens';
+import { IxmlDiagnostics } from './ixmlDiagnostics';
 import { XsltDebug, XsltDebugAdapterFactory, XsltDebugConfigurationProvider, XsltDebugExitCodes, XsltDebugOutputs, XsltDebugProblems, XsltEvaluatableExpressionProvider, XsltInlineValuesProvider } from './xsltDebug';
 import { XsltNodeRules } from './xsltNodeRules';
 import { XsltEmptySteps } from './xsltEmptySteps';
@@ -1897,6 +1898,7 @@ export function activate(context: vscode.ExtensionContext) {
 	XmlSemanticTokens.activate(context, legend);
 	// an Invisible XML grammar: from IxmlLexer's tokens, with its own legend of standard token types
 	IxmlSemanticTokens.activate(context);
+	IxmlDiagnostics.activate(context);
 
 	const xpathDiagnosticsCollection = vscode.languages.createDiagnosticCollection('xpath');
 	const xpathSemanticTokensProvider = new XPathSemanticTokensProvider(xpathDiagnosticsCollection);

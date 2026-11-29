@@ -10,6 +10,7 @@ import * as path from 'path';
 import { assert } from 'chai';
 import { IxmlLexer, IxmlTokenType as T } from '../../src/ixmlLexer';
 import { IxmlSemanticTokens } from '../../src/ixmlSemanticTokens';
+import { IxmlParser } from '../../src/ixmlParser';
 
 // the tokens as [type, text, role?]
 const lex = (text: string) => IxmlLexer.tokenize(text).map((t) => {
@@ -123,6 +124,8 @@ suite('Invisible XML: lexer and semantic highlighting', () => {
 		// every reference is to a rule defined
 		const referenced = tokens.filter((t) => t.role === 'reference').map((t) => ixmlGrammar.substring(t.start, t.end));
 		assert.deepEqual(referenced.filter((name) => !defined.includes(name)), []);
+		// and the parser finds no problems in it
+		assert.deepEqual(IxmlParser.parse(ixmlGrammar).problems, []);
 	});
 
 	test('a rule: a mark, its name defined, references, strings, a set with a class, a range and a hex character - the rule\'s final period not in a name', () => {
