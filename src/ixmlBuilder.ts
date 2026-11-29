@@ -17,8 +17,20 @@ import { XsltDebug } from './xsltDebug';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
 import { IxmlMappedNode, IxmlMapping, IxmlNode } from './ixmlMapping';
 import { IxmlNavigation } from './ixmlNavigation';
+import { IxmlParser } from './ixmlParser';
+import { IxmlToken, IxmlTokenType } from './ixmlLexer';
 import { IxmlBuilderFiles } from './ixmlBuilderFiles';
 import * as crypto from 'crypto';
+
+// where an input can be parsed more than one way: the rule, what it matched, and its ways - and where the first two
+// differ: the characters that they give to different rules, or to one rule matching different input (in characters)
+export interface IxmlAmbiguity {
+	rule?: string;
+	start: number;
+	end: number;
+	ways: string[];
+	differs?: { start: number; end: number; owners: { rule: string; start: number; end: number }[] };
+}
 
 // the result of parsing a sample input with a grammar (see IxmlParse.java)
 export interface IxmlParseResult {
@@ -41,7 +53,7 @@ export interface IxmlParseResult {
 	// for a parse that succeeded: the result's elements and attributes, with the input each matched and its rule; where
 	// it's ambiguous, in characters
 	nodes?: IxmlNode[];
-	ambiguities?: { rule?: string; start: number; end: number; ways: string[] }[];
+	ambiguities?: IxmlAmbiguity[];
 	error?: { message: string; noCoffeeFilter?: boolean };
 }
 
@@ -457,7 +469,7 @@ line: ~[#a]+.
 		if (generation !== session.generation) {
 			return;
 		}
-		this.diagnostics.set(session.sample, [...IxmlBuilder.sampleDiagnostics(sample, result), ...IxmlBuilder.ambiguityDiagnostics(sample, result)]);
+		this.diagnostics.set(session.sample, [...IxmlBuilder.sampleDiagnostics(sample, result), ...IxmlBuilder.ambiguityDiagnostics(sample, result, grammar)]);
 		const content = IxmlBuilder.resultText(result, IxmlBuilder.label(session.grammar), IxmlBuilder.label(session.sample), input);
 		session.mapping = result.nodes ? IxmlMapping.map(result.nodes, input, content) : undefined;
 		session.sampleVersion = sample.version;
@@ -511,17 +523,92 @@ line: ~[#a]+.
 	}
 
 	// where the parse is ambiguous: a warning for each place, with the rule and how many ways it matches
-	public static ambiguityDiagnostics(sample: vscode.TextDocument, result: IxmlParseResult): vscode.Diagnostic[] {
+	public static ambiguityDiagnostics(sample: vscode.TextDocument, result: IxmlParseResult, grammar?: vscode.TextDocument): vscode.Diagnostic[] {
 		const text = sample.getText();
 		const characters = [...text];
 		const offsetOf = (index: number) => characters.slice(0, Math.max(0, Math.min(index, characters.length))).join('').length;
+		const textOf = (start: number, end: number) => characters.slice(start, end).join('');
 		return (result.ambiguities ?? []).map((a) => {
-			const range = new vscode.Range(sample.positionAt(offsetOf(a.start)), sample.positionAt(offsetOf(a.end)));
-			const what = a.rule && !a.rule.startsWith('$') ? `'${a.rule}' matches this` : 'this can be matched';
-			const diagnostic = new vscode.Diagnostic(range, `Invisible XML: ambiguous - ${what} in ${a.ways.length} ways; the result shows one`, vscode.DiagnosticSeverity.Warning);
+			const differs = a.differs && a.differs.owners.length === 2 ? a.differs : undefined;
+			const range = differs ? new vscode.Range(sample.positionAt(offsetOf(differs.start)), sample.positionAt(offsetOf(differs.end))) :
+				new vscode.Range(sample.positionAt(offsetOf(a.start)), sample.positionAt(offsetOf(a.end)));
+			let message: string;
+			if (differs) {
+				const [x, y] = differs.owners;
+				const what = IxmlBuilder.describeInput(textOf(differs.start, differs.end));
+				const by = x.rule !== y.rule ? `'${x.rule}' or by '${y.rule}'` :
+					`'${x.rule}' matching ${IxmlBuilder.describeInput(textOf(x.start, x.end))} or by '${y.rule}' matching ${IxmlBuilder.describeInput(textOf(y.start, y.end))}`;
+				message = `Invisible XML: ambiguous - ${what} can be matched by ${by}; the output shows one`;
+			} else {
+				const what = a.rule && !a.rule.startsWith('$') ? `'${a.rule}' matches this` : 'this can be matched';
+				message = `Invisible XML: ambiguous - ${what} in ${a.ways.length} ways; the output shows one`;
+			}
+			const diagnostic = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Warning);
 			diagnostic.source = XsltTokenDiagnostics.source;
+			if (differs && grammar) {
+				const first = characters[differs.start];
+				const related = [...new Set(differs.owners.map((o) => o.rule))].map((rule) => IxmlBuilder.ruleLocation(grammar, rule, first))
+					.filter((r): r is vscode.DiagnosticRelatedInformation => !!r);
+				if (related.length > 0) {
+					diagnostic.relatedInformation = related;
+				}
+			}
 			return diagnostic;
 		});
+	}
+
+	// input as a message shows it: a line end, a space or a tab by name; other text quoted - shortened if it's long
+	public static describeInput(text: string): string {
+		const names: { [ch: string]: string } = { '\n': 'the line end', '\r': 'the carriage return', '\r\n': 'the line end', ' ': 'the space', '\t': 'the tab' };
+		if (names[text]) {
+			return names[text];
+		}
+		const shown = [...text].length > 30 ? [...text].slice(0, 29).join('') + '…' : text;
+		return `'${shown.replace(/\r?\n/g, '\\n')}'`;
+	}
+
+	// where a rule is in the grammar, for an ambiguity: its terminal that can match the character - e.g. the #a of
+	// -#a? for a line end - or else its name
+	public static ruleLocation(grammar: vscode.TextDocument, name: string, ch: string | undefined): vscode.DiagnosticRelatedInformation | undefined {
+		const parsed = IxmlNavigation.grammar(grammar);
+		const rule = parsed.rules.find((r) => r.name === name);
+		if (!rule) {
+			return undefined;
+		}
+		const text = grammar.getText();
+		const matches = (t: IxmlToken): boolean => {
+			if (ch === undefined) {
+				return false;
+			}
+			if (t.type === IxmlTokenType.Hex || t.type === IxmlTokenType.String) {
+				return IxmlParser.valueOf(text, t).includes(ch);
+			}
+			if (t.type === IxmlTokenType.Class) {
+				const code = text.substring(t.start, t.end);
+				try {
+					return code === 'LC' ? /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(ch) : new RegExp(`^\\p{${code}}$`, 'u').test(ch);
+				} catch {
+					return false;
+				}
+			}
+			return false;
+		};
+		// not one in a set that excludes it, e.g. the #a of ~[#a]
+		let excluded = false;
+		let previous: IxmlToken | undefined;
+		const terminal = parsed.tokens.filter((t) => t.type !== IxmlTokenType.Comment && t.start >= rule.start && t.end <= rule.end).find((t) => {
+			if (t.type === IxmlTokenType.OpenSet) {
+				excluded = previous?.type === IxmlTokenType.Exclusion;
+			} else if (t.type === IxmlTokenType.CloseSet) {
+				excluded = false;
+			}
+			previous = t;
+			return !excluded && matches(t);
+		});
+		const at = terminal ?? rule.nameToken;
+		const location = new vscode.Location(grammar.uri, new vscode.Range(grammar.positionAt(at.start), grammar.positionAt(at.end)));
+		const what = ch === undefined ? '' : ` ${IxmlBuilder.describeInput(ch)}`;
+		return new vscode.DiagnosticRelatedInformation(location, terminal ? `'${name}': ${text.substring(at.start, at.end)} can match${what}` : `'${name}' is defined here`);
 	}
 
 	// what the failed parse found, and expected - where, as UTF-16 offsets in the input, and its 0-based line and column

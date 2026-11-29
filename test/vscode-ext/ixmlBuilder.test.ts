@@ -191,10 +191,33 @@ suite('Invisible XML: grammar builder mapping', () => {
 			assert.include(IxmlBuilder.resultFor(grammar), 'ambiguous: 2 parses, one is shown');
 			assert.strictEqual(IxmlBuilder.nodeAtSample(grammar, 2)?.rule, 'num');
 			const warnings = vscode.languages.getDiagnostics(IxmlBuilder.inputFor(grammar)!).filter((d) => d.severity === vscode.DiagnosticSeverity.Warning);
-			assert.deepEqual(warnings.map((w) => [w.range.start.character, w.range.end.character, w.message]), [[0, 6, 'Invisible XML: ambiguous - \'expr\' matches this in 2 ways; the result shows one']]);
+			// at the + that the two ways differ on, with the rule in the grammar
+			assert.deepEqual(warnings.map((w) => [w.range.start.character, w.range.end.character, w.message]),
+				[[1, 2, 'Invisible XML: ambiguous - \'+\' can be matched by \'expr\' matching \'1+22\' or by \'expr\' matching \'1+22+3\'; the output shows one']]);
+			assert.deepEqual(warnings[0].relatedInformation?.map((r) => [r.location.uri.fsPath, r.location.range.start.character, r.message]), [[grammar.fsPath, 12, '\'expr\': "+" can match \'+\'']]);
 		} finally {
 			await closeBuilder(dir);
 		}
+	});
+});
+
+suite('Invisible XML: where an ambiguous parse differs', () => {
+	test('the characters the two ways give to different rules - here a line end, to newline or url - with each rule\'s terminal that can match it, in the grammar', async () => {
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-ambiguity-')));
+		fs.writeFileSync(path.join(dir, 'urls.ixml'), 'urls: url++newline, newline?.\n-newline: -#d?, -#a.\nurl: ~[#a; #d]+, -#a?.\n');
+		fs.writeFileSync(path.join(dir, 'urls.txt'), 'https://a.com/x\nhttp://b.org/\n');
+		const grammar = await vscode.workspace.openTextDocument(path.join(dir, 'urls.ixml'));
+		const sample = await vscode.workspace.openTextDocument(path.join(dir, 'urls.txt'));
+		const result: IxmlParseResult = { constructed: true, succeeded: true, ambiguous: true, parses: 2, ambiguities: [{ rule: 'urls', start: 0, end: 30, ways: ['a', 'b'],
+			differs: { start: 29, end: 30, owners: [{ rule: 'newline', start: 29, end: 30 }, { rule: 'url', start: 16, end: 30 }] } }] };
+		const [warning] = IxmlBuilder.ambiguityDiagnostics(sample, result, grammar);
+		assert.strictEqual(warning.message, 'Invisible XML: ambiguous - the line end can be matched by \'newline\' or by \'url\'; the output shows one');
+		assert.deepEqual([warning.range.start.line, warning.range.start.character, warning.range.end.line, warning.range.end.character], [1, 13, 2, 0]);
+		assert.deepEqual(warning.relatedInformation?.map((r) => [r.location.range.start.line, r.location.range.start.character, r.message]),
+			[[1, 17, '\'newline\': #a can match the line end'], [2, 18, '\'url\': #a can match the line end']]);
+		// no differing characters: the whole span, as before
+		const [plain] = IxmlBuilder.ambiguityDiagnostics(sample, { ...result, ambiguities: [{ rule: 'urls', start: 0, end: 30, ways: ['a', 'b'] }] }, grammar);
+		assert.strictEqual(plain.message, 'Invisible XML: ambiguous - \'urls\' matches this in 2 ways; the output shows one');
 	});
 });
 

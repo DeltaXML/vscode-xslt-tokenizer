@@ -187,13 +187,136 @@ public final class IxmlParse {
                     }
                     ways.add(way.toString());
                 }
-                ambiguities.add(Json.obj().with("rule", rule).with("start", node.getClass().getField("leftExtent").get(node))
-                    .with("end", node.getClass().getField("rightExtent").get(node)).with("ways", ways));
+                Json.Obj ambiguity = Json.obj().with("rule", rule).with("start", node.getClass().getField("leftExtent").get(node))
+                    .with("end", node.getClass().getField("rightExtent").get(node)).with("ways", ways);
+                Json.Obj differs = differs(node, rule);
+                if (differs != null) {
+                    ambiguity.with("differs", differs);
+                }
+                ambiguities.add(ambiguity);
             }
             result.with("ambiguities", ambiguities);
         } catch (Exception | LinkageError e) {
             // not said where
         }
+    }
+
+    /**
+     * Where the first two ways an ambiguous node matches differ: in each, the rule that matched each character - the
+     * innermost named one, not CoffeeFilter's own ($...), with what it matched - and the first characters that the two
+     * ways give to different rules, or to the same rule matching different input. {"start", "end", "owners": [{"rule",
+     * "start", "end"}, ...]}, in characters - or null if they don't differ so
+     */
+    private static Json.Obj differs(Object node, String rule) throws Exception {
+        List<?> families = (List<?>) call(node, "getFamilies");
+        if (families.size() < 2) {
+            return null;
+        }
+        int start = (Integer) node.getClass().getField("leftExtent").get(node);
+        int end = (Integer) node.getClass().getField("rightExtent").get(node);
+        String[][] owners = new String[2][];
+        for (int f = 0; f < 2; f++) {
+            owners[f] = new String[end - start];
+            String owner = rule != null && !rule.startsWith("$") ? rule + "@" + start + "-" + end : "";
+            Object family = families.get(f);
+            Set<Object> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+            for (String side : new String[] { "getLeftNode", "getRightNode" }) {
+                owners(call(family, side), owner, start, owners[f], seen, 0);
+            }
+        }
+        // first, characters the ways give to different rules - e.g. a line end to url or newline; only if there are none,
+        // those given to the same rule matching different input - e.g. the + of 1+2+3 to expr over 1+2 or over all of it
+        // and last, where the rules containing them differ - e.g. b or c, each with the same x in it
+        for (int pass = 0; pass < 3; pass++) {
+            Json.Obj found = firstDifference(owners, start, end, pass);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    // the innermost rule matching a character - name@start-end - of its chain
+    private static String innermost(String chain) {
+        return chain == null || chain.isEmpty() ? null : chain.substring(chain.lastIndexOf('/') + 1);
+    }
+
+    private static String nameOf(String owner) {
+        return owner == null ? null : owner.substring(0, owner.lastIndexOf('@'));
+    }
+
+    // pass 0: the innermost rules' names; 1: the innermost rules, with what they matched; 2: the first rules of the
+    // chains that differ - the two owners reported
+    private static String[] compared(String a, String b, int pass) {
+        if (a == null || b == null) {
+            return null;
+        }
+        if (pass < 2) {
+            String x = innermost(a);
+            String y = innermost(b);
+            if (x == null || y == null) {
+                return null;
+            }
+            return (pass == 0 ? !nameOf(x).equals(nameOf(y)) : !x.equals(y)) ? new String[] { x, y } : null;
+        }
+        String[] p = a.split("/");
+        String[] q = b.split("/");
+        for (int d = 0; d < Math.min(p.length, q.length); d++) {
+            if (!p[d].equals(q[d])) {
+                return new String[] { p[d], q[d] };
+            }
+        }
+        return null;
+    }
+
+    private static Json.Obj firstDifference(String[][] owners, int start, int end, int pass) {
+        for (int i = 0; i < end - start; i++) {
+            String[] pair = compared(owners[0][i], owners[1][i], pass);
+            if (pair != null) {
+                int j = i + 1;
+                while (j < end - start && owners[0][i].equals(owners[0][j]) && owners[1][i].equals(owners[1][j])) {
+                    j++;
+                }
+                List<Object> list = new ArrayList<Object>();
+                for (String owner : pair) {
+                    int at = owner.lastIndexOf('@');
+                    String[] range = owner.substring(at + 1).split("-");
+                    list.add(Json.obj().with("rule", owner.substring(0, at)).with("start", Integer.valueOf(range[0])).with("end", Integer.valueOf(range[1])));
+                }
+                return Json.obj().with("start", start + i).with("end", start + j).with("owners", list);
+            }
+        }
+        return null;
+    }
+
+    // the rule that matched each character in a node - name@start-end - taking the first way of any node within it
+    private static void owners(Object node, String owner, int base, String[] owners, Set<Object> seen, int depth) throws Exception {
+        if (node == null || depth > 2000 || !seen.add(node)) {
+            return;
+        }
+        Object symbol = call(node, "getSymbol");
+        int left = (Integer) node.getClass().getField("leftExtent").get(node);
+        int right = (Integer) node.getClass().getField("rightExtent").get(node);
+        if (symbol != null && symbol.getClass().getSimpleName().equals("NonterminalSymbol")) {
+            String name = (String) call(symbol, "getName");
+            if (!name.startsWith("$")) {
+                owner = (owner.isEmpty() ? "" : owner + "/") + name + "@" + left + "-" + right;
+            }
+        } else if (symbol != null && symbol.getClass().getSimpleName().equals("TerminalSymbol")) {
+            for (int i = left; i < right; i++) {
+                if (i - base >= 0 && i - base < owners.length) {
+                    owners[i - base] = owner;
+                }
+            }
+            return;
+        }
+        List<?> families = (List<?>) call(node, "getFamilies");
+        if (families.isEmpty()) {
+            return;
+        }
+        Object family = families.get(0);
+        owners(call(family, "getLeftNode"), owner, base, owners, seen, depth + 1);
+        owners(call(family, "getRightNode"), owner, base, owners, seen, depth + 1);
     }
 
     /**
