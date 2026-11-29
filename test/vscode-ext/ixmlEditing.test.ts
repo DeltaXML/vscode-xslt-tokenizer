@@ -161,30 +161,107 @@ suite('Invisible XML: escapes in strings, and typing in strings and comments', (
 		assert.strictEqual(fixed('a: \'say \'\'x\'\'\\n\'.'), 'a: \'say \'\'x\'\'\', #a.');
 	});
 
-	test('typing: in a comment or string, quotes and brackets aren\'t closed - VS Code knows where they are from the grammar', async () => {
+	test('typing: in a comment or string, quotes and brackets aren\'t closed - VS Code knows where they are from the grammar', async function () {
 		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
 		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-typing-')));
 		const file = path.join(dir, 'typing.ixml');
-		fs.writeFileSync(file, 'a: "x  y". { don  }\n');
+		const original = 'a: "x  y". { don  }\n';
+		fs.writeFileSync(file, original);
 		const document = await vscode.workspace.openTextDocument(file);
-		const editor = await vscode.window.showTextDocument(document);
-		try {
-			const typeAt = async (offset: number, text: string) => {
-				editor.selection = new vscode.Selection(document.positionAt(offset), document.positionAt(offset));
-				await vscode.commands.executeCommand('type', { text });
-			};
-			// a string's tokens and a comment's - the grammar's - may come a moment after the document opens
-			for (let i = 0; i < 20; i++) {
-				await new Promise((resolve) => setTimeout(resolve, 25));
+		// typed into this editor - shown again before each key, as another suite may have made another active. The type
+		// command types where the keyboard focus is: only when VS Code's window has it, and this editor is active - or
+		// the keys could go to another widget, e.g. while the tests run in a window behind others
+		const typeAt = async (offset: number, text: string) => {
+			const editor = await vscode.window.showTextDocument(document, { preview: false });
+			if (!vscode.window.state.focused || vscode.window.activeTextEditor?.document !== document) {
+				throw new Error('not focused');
 			}
-			await typeAt(document.getText().indexOf('don') + 3, '\'');
-			await typeAt(document.getText().indexOf('x ') + 2, '(');
-			assert.strictEqual(document.getText(), 'a: "x ( y". { don\'  }\n');
+			editor.selection = new vscode.Selection(document.positionAt(offset), document.positionAt(offset));
+			await vscode.commands.executeCommand('type', { text });
+		};
+		const reset = async () => {
+			const edit = new vscode.WorkspaceEdit();
+			edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), original);
+			await vscode.workspace.applyEdit(edit);
+		};
+		try {
+			// the grammar's tokens may come a moment after the document opens, or changes - so, under load, tried again
+			let typed = '';
+			for (let attempt = 0; attempt < 20; attempt++) {
+				await reset();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				try {
+					await typeAt(document.getText().indexOf('don') + 3, '\'');
+					await typeAt(document.getText().indexOf('x ') + 2, '(');
+				} catch {
+					this.skip();
+				}
+				typed = document.getText();
+				if (typed === 'a: "x ( y". { don\'  }\n') {
+					break;
+				}
+			}
+			if (typed === original) {
+				// the keys went elsewhere
+				this.skip();
+			}
+			assert.strictEqual(typed, 'a: "x ( y". { don\'  }\n');
 			// outside them, closed as usual
 			await typeAt(document.getText().length - 1, ' (');
 			assert.strictEqual(document.getText(), 'a: "x ( y". { don\'  } ()\n');
 		} finally {
-			await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+			// this test's editor only, unchanged - so closing it doesn't ask to save
+			await reset();
+			await document.save();
+			await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((group) => group.tabs)
+				.filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.fsPath === file));
 		}
+	});
+});
+
+suite('Invisible XML: encoded character completion', () => {
+	const range = new vscode.Range(0, 0, 0, 0);
+	const labels = (items: vscode.CompletionItem[]) => items.map((i) => (i.label as vscode.CompletionItemLabel).label);
+
+	test('where: after \'#\' where a terminal can go - as a term, an insertion, in a set or a range - not after a factor, or in a string or comment', () => {
+		assert.strictEqual(contextAt('a: #|'), 'hex \'#\'');
+		assert.strictEqual(contextAt('a: b, #li|'), 'hex \'#li\'');
+		assert.strictEqual(contextAt('a: +#|'), 'hex \'#\'');
+		assert.strictEqual(contextAt('a: [#3|'), 'hex \'#3\'');
+		assert.strictEqual(contextAt('a: ["0"-#3|'), 'hex \'#3\'');
+		assert.strictEqual(contextAt('a: -#|'), 'hex \'#\'');
+		assert.strictEqual(contextAt('a: b #|'), 'none \'\'');
+		assert.strictEqual(contextAt('a: "x#|"'), 'none \'\'');
+		assert.strictEqual(contextAt('a: { #| }'), 'none \'\'');
+	});
+
+	test('the items: the common characters for \'#\'; for a hex code, that one first and selected; for a name, the characters named so', () => {
+		const common = IxmlEditing.characterItems('', range);
+		assert.lengthOf(common, IxmlEditing.commonCharacters.length);
+		assert.deepEqual(labels(common).slice(0, 5), ['#9', '#a', '#d', '#20', '#a0']);
+		assert.strictEqual((common[1].label as vscode.CompletionItemLabel).description, 'line feed');
+		assert.strictEqual(common[1].insertText, '#a');
+		const hex = IxmlEditing.characterItems('a', range);
+		assert.deepEqual([labels(hex)[0], hex[0].preselect], ['#a', true]);
+		assert.include(labels(hex), '#a0');
+		const lineFeed = IxmlEditing.characterItems('line', range);
+		assert.strictEqual(labels(lineFeed)[0], '#a');
+		const arrows = IxmlEditing.characterItems('arrow', range);
+		assert.isAtMost(arrows.length, IxmlEditing.maxCharacterItems);
+		assert.isTrue(arrows.every((i) => /arrow/.test((i.label as vscode.CompletionItemLabel).description ?? '')), 'each named with arrow');
+		const degree = IxmlEditing.characterItems('degree', range);
+		assert.deepEqual([labels(degree)[0], (degree[0].label as vscode.CompletionItemLabel).description], ['#b0', '°  degree sign']);
+	});
+
+	test('completion in a grammar: typing \'#\' offers them - and searches again as a name is typed', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-chars-')));
+		const file = path.join(dir, 'chars.ixml');
+		fs.writeFileSync(file, 'a: b, #deg.\nb: "x".\n');
+		const document = await vscode.workspace.openTextDocument(file);
+		const list = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, document.positionAt(document.getText().indexOf('.')), '#');
+		assert.isTrue(list.isIncomplete);
+		assert.strictEqual(labels(list.items)[0], '#b0');
+		assert.strictEqual(list.items[0].range && (list.items[0].range as vscode.Range).start.character, 6);
 	});
 });

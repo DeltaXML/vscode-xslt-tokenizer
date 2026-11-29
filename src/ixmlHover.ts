@@ -58,7 +58,13 @@ export class IxmlHover implements vscode.HoverProvider {
 	private static namesFile: string | undefined;
 	private static names: { [codePoint: string]: string } | undefined;
 
-	private static nameOf(codePoint: number): string | undefined {
+	// the characters with names, by code point
+	public static characterNamesData(): { [codePoint: string]: string } {
+		IxmlHover.nameOf(0);
+		return IxmlHover.names!;
+	}
+
+	public static nameOf(codePoint: number): string | undefined {
 		if (!IxmlHover.names) {
 			try {
 				IxmlHover.names = IxmlHover.namesFile ? JSON.parse(fs.readFileSync(IxmlHover.namesFile, 'utf8')) : {};

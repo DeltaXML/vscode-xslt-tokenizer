@@ -15,7 +15,7 @@ import { IxmlHover } from './ixmlHover';
 
 // what's completed at a place in a grammar: a rule's name where a nonterminal goes, a class in a set, an alias after
 // '>', the name of a new rule - one used but not yet defined - at a rule's start, and at the start, the prolog
-export type IxmlCompletionKind = 'rule' | 'class' | 'alias' | 'newRule' | 'none';
+export type IxmlCompletionKind = 'rule' | 'class' | 'alias' | 'newRule' | 'hex' | 'none';
 
 export interface IxmlCompletionContext {
 	kind: IxmlCompletionKind;
@@ -26,6 +26,8 @@ export interface IxmlCompletionContext {
 	prolog: boolean;
 	// for an alias: the name it renames
 	renamed?: string;
+	// for an encoded character: what's typed after the '#'
+	query?: string;
 }
 
 // editing an Invisible XML grammar: auto-completion; quick fixes for the problems IxmlParser reports - a rule to
@@ -38,7 +40,7 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 	public static activate(context: vscode.ExtensionContext) {
 		const editing = new IxmlEditing();
 		context.subscriptions.push(
-			vscode.languages.registerCompletionItemProvider({ language: 'ixml' }, editing, '[', '>'),
+			vscode.languages.registerCompletionItemProvider({ language: 'ixml' }, editing, '[', '>', '#'),
 			vscode.languages.registerCodeActionsProvider({ language: 'ixml' }, editing, { providedCodeActionKinds: IxmlEditing.providedCodeActionKinds }));
 	}
 
@@ -51,6 +53,21 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 			return none;
 		}
 		const significant = tokens.filter((t) => t.type !== T.Comment);
+		// an encoded character being typed: '#', then a hex code or a character's name - where a terminal can go, not
+		// straight after one, where a ',' or ';' is needed
+		const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+		const hash = /#[\p{L}\p{N}_-]*$/u.exec(text.substring(lineStart, offset));
+		if (hash) {
+			const hashStart = lineStart + hash.index;
+			const before = significant.filter((t) => t.end <= hashStart);
+			const previous = before[before.length - 1];
+			const afterFactor = previous && [T.Name, T.String, T.Hex, T.CloseParen, T.CloseSet, T.Class].includes(previous.type);
+			if (afterFactor || previous?.type === T.Exclusion) {
+				return none;
+			}
+			const rest = /^[\p{L}\p{N}_-]*/u.exec(text.substring(offset))?.[0] ?? '';
+			return { kind: 'hex', start: hashStart, end: offset + rest.length, prolog: false, query: hash[0].substring(1) };
+		}
 		// the name being typed: a token ending at the offset, or containing it
 		const typing = significant.find((t) => [T.Name, T.Class, T.Keyword].includes(t.type) && t.start < offset && offset <= t.end);
 		const start = typing ? typing.start : offset;
@@ -79,7 +96,7 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 		return none;
 	}
 
-	public provideCompletionItems(document: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] {
+	public provideCompletionItems(document: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] | vscode.CompletionList {
 		const grammar = IxmlNavigation.grammar(document);
 		const text = document.getText();
 		const context = IxmlEditing.context(grammar, text, document.offsetAt(position));
@@ -128,6 +145,10 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 					items.push(item);
 				});
 				break;
+			case 'hex':
+				items.push(...IxmlEditing.characterItems(context.query ?? '', range));
+				// the names searched again as more is typed
+				return new vscode.CompletionList(items, true);
 			case 'alias': {
 				// the other names in the output: a rule's or an alias
 				const names = new Set([...rules.map((r) => r.name), ...grammar.tokens.filter((t) => t.role === 'alias').map((t) => text.substring(t.start, t.end))]);
@@ -339,6 +360,65 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 		const wholeTerm = (!termBefore || [T.Define, T.Comma, T.Alternative, T.OpenParen].includes(termBefore.type)) &&
 			(!termAfter || [T.Comma, T.Alternative, T.Period, T.CloseParen].includes(termAfter.type));
 		return { start, text: wholeTerm ? items.join(', ') : `(${items.join(', ')})` };
+	}
+
+	// the characters offered after '#', before a name is typed: whitespace and line ends, the quotes - which in a string
+	// must be doubled - and characters easily confused with others, often in real input
+	public static readonly commonCharacters = [0x9, 0xA, 0xD, 0x20, 0xA0, 0x22, 0x27, 0x2010, 0x2011, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D,
+		0x2026, 0x200B, 0x202F, 0x2028, 0xFEFF];
+	public static readonly maxCharacterItems = 50;
+
+	// the encoded characters for what's typed after '#': the common ones; for a hex code, that character first -
+	// selected, so Enter keeps what's typed - then those whose code starts with it; for a name, the characters whose
+	// names have it, the common ones and those starting with it first
+	public static characterItems(query: string, range: vscode.Range): vscode.CompletionItem[] {
+		const names = IxmlHover.characterNamesData();
+		const item = (codePoint: number, sortText: string, preselect = false) => {
+			const hex = codePoint.toString(16);
+			const name = IxmlHover.nameOf(codePoint);
+			const description = IxmlHover.describeCharacter(hex);
+			const ch = String.fromCodePoint(codePoint);
+			const visible = !/^[\p{Z}\p{C}]$/u.test(ch);
+			const i = new vscode.CompletionItem({ label: `#${hex}`, description: `${visible ? `${ch}  ` : ''}${name ?? ''}` }, vscode.CompletionItemKind.Constant);
+			i.insertText = `#${hex}`;
+			i.detail = description;
+			// filtered here, not by VS Code: as typed
+			i.filterText = `#${query}`;
+			i.sortText = sortText;
+			i.preselect = preselect;
+			i.range = range;
+			return i;
+		};
+		const items: vscode.CompletionItem[] = [];
+		const seen = new Set<number>();
+		const add = (codePoint: number, sortText: string, preselect = false) => {
+			if (!seen.has(codePoint) && items.length < IxmlEditing.maxCharacterItems) {
+				seen.add(codePoint);
+				items.push(item(codePoint, sortText, preselect));
+			}
+		};
+		const q = query.toLowerCase();
+		if (q === '') {
+			IxmlEditing.commonCharacters.forEach((c, i) => add(c, `0${String(i).padStart(2, '0')}`));
+			return items;
+		}
+		if (/^[0-9a-f]{1,6}$/.test(q)) {
+			const codePoint = parseInt(q, 16);
+			if (codePoint <= 0x10FFFF && (codePoint < 0xD800 || codePoint > 0xDFFF)) {
+				add(codePoint, '0', true);
+			}
+			IxmlEditing.commonCharacters.filter((c) => c.toString(16).startsWith(q)).forEach((c) => add(c, `1${c.toString(16).padStart(6, '0')}`));
+		}
+		// by name: a word of it starting with what's typed first, then containing it
+		const words = q.split(/[-_]/).filter((w) => w);
+		if (/[g-z]/.test(q) || q.length >= 3) {
+			const matches = Object.entries(names).map(([cp, name]) => ({ cp: Number(cp), name: name.toLowerCase() }))
+				.filter((n) => words.every((w) => n.name.includes(w)))
+				.map((n) => ({ ...n, rank: (IxmlEditing.commonCharacters.includes(n.cp) ? 0 : 2) + (n.name.split(/[\s(),-]+/).some((w) => w.startsWith(words[0])) ? 0 : 1) }))
+				.sort((a, b) => a.rank - b.rank || a.name.length - b.name.length || a.cp - b.cp);
+			matches.forEach((m, i) => add(m.cp, `2${m.rank}${String(i).padStart(4, '0')}`));
+		}
+		return items;
 	}
 
 	// the mark before the name at the offset
