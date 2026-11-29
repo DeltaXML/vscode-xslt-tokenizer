@@ -7,6 +7,7 @@
  *  Contributors:
  *  DeltaXML Ltd.
  */
+import { IxmlParser } from '../ixmlParser';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -197,6 +198,13 @@ export class XsltMcpTools {
 		if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
 			return XsltMcpTools.text(`File not found: ${resolved}`, true);
 		}
+		// an Invisible XML grammar: its problems, as the grammar's editor shows them
+		if (/\.ixml$/i.test(resolved)) {
+			if (topLevelStylesheet) {
+				return XsltMcpTools.text(`A top-level stylesheet is only for an XSLT module, not an Invisible XML grammar: ${resolved}`, true);
+			}
+			return this.lintIxml(await DiskTextDocument.current(vscode.Uri.file(resolved)), minSeverity);
+		}
 		if (!/\.(xslt?|xspec|sch)$/i.test(resolved)) {
 			const xmlDocument = await DiskTextDocument.current(vscode.Uri.file(resolved));
 			if (xmlDocument.languageId === 'xml') {
@@ -243,6 +251,19 @@ export class XsltMcpTools {
 		const checked = XsltMcpTools.xmlChecked(redHat);
 		return XsltMcpTools.text((lines.length === 0 ? `No problems: ${document.fileName}` :
 			`${lines.length} problem${lines.length === 1 ? '' : 's'} in ${document.fileName}:\n${lines.join('\n')}`) + `\n\n${checked}`);
+	}
+
+	// an Invisible XML grammar's problems: syntax errors, undefined, duplicate and unused rules, and the checks of its
+	// strings, encoded characters, ranges and classes (see IxmlParser)
+	private lintIxml(document: vscode.TextDocument, minSeverity: Severity): ToolResult {
+		const worst = XsltMcpTools.severities.indexOf(minSeverity);
+		const severity = { error: 0, warning: 1, information: 2 } as const;
+		const lines = IxmlParser.parse(document.getText()).problems.filter((p) => severity[p.severity] <= worst).map((p) => {
+			const at = document.positionAt(p.start);
+			return `${at.line + 1}:${at.character + 1} ${XsltMcpTools.severities[severity[p.severity]]} ${p.message}`;
+		});
+		return XsltMcpTools.text(lines.length === 0 ? `No problems: ${document.fileName}` :
+			`${lines.length} problem${lines.length === 1 ? '' : 's'} in ${document.fileName}:\n${lines.join('\n')}`);
 	}
 
 	// what an XML file was checked with, for lint_file's last line

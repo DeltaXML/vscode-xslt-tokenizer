@@ -315,6 +315,17 @@ suite('MCP server', function () {
 		assert.notMatch(result, /twice/);
 	});
 
+	test('lint_file: an Invisible XML grammar - its problems, as its editor shows them, and the severity filter', async () => {
+		const grammar = path.join(dir, 'dates.ixml');
+		fs.writeFileSync(grammar, 'dates: date++-#a.\ndate: day, yeer.\n@day: ["0"-"9"]+.\nmonth: "May".\n');
+		const result = text(await call('lint_file', { path: grammar }));
+		assert.strictEqual(result, `2 problems in ${grammar}:\n2:12 error No rule is named 'yeer'\n` +
+			`4:1 warning The rule 'month' isn't used by the first rule, 'dates', or the rules it uses`);
+		assert.strictEqual(text(await call('lint_file', { path: grammar, minSeverity: 'error' })), `1 problem in ${grammar}:\n2:12 error No rule is named 'yeer'`);
+		fs.writeFileSync(grammar, 'dates: "x".\n');
+		assert.strictEqual(text(await call('lint_file', { path: grammar })), `No problems: ${grammar}`);
+	});
+
 	test('a root in the URL: relative paths are from it - when it\'s one of the workspace\'s folders', async () => {
 		const allowed = McpRoot.allowed;
 		McpRoot.allowed = () => [dir];

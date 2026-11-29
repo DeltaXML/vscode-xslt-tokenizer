@@ -157,7 +157,9 @@
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema\")",
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema|suggestions opened|suggestOnTyping|typing\")",
       "Bash(XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonHE13-0J/saxon-he-13.0.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'highlight probe')",
-      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"syntax reference\")"
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"syntax reference\")",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"lint_file\")",
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML|MCP tool input_rules|XSLT import precedence|Import index')"
     ],
     "additionalDirectories": [
       "/Users/phil.fearon/Documents/github/xdm-viewer/tests"
