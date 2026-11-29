@@ -94,12 +94,106 @@ public final class IxmlParse {
         String tree = (String) call(document, "getTree");
         result.with("constructed", Boolean.TRUE).with("succeeded", succeeded).with("parseMs", (System.nanoTime() - start) / 1000000L).with("tree", tree);
         if (succeeded) {
-            result.with("ambiguous", call(document, "isAmbiguous")).with("parses", call(document, "getNumberOfParses"));
+            boolean ambiguous = (Boolean) call(document, "isAmbiguous");
+            result.with("ambiguous", ambiguous).with("parses", call(document, "getNumberOfParses"));
+            Object parseResult = call(document, "getResult");
+            nodes(parseResult, result);
+            if (ambiguous) {
+                ambiguities(parseResult, result);
+            }
         } else {
             result.with("line", call(document, "getLineNumber")).with("column", call(document, "getColumnNumber")).with("offset", call(document, "getOffset"));
             chartFailure(document, input, tree, result);
         }
         return result;
+    }
+
+    private static final String NAME_ATTRIBUTE = "https://coffeefilter.nineml.org/attr/name";
+    private static final String MARK_ATTRIBUTE = "https://coffeefilter.nineml.org/attr/mark";
+
+    /**
+     * The result's elements and attributes, in document order, each with the input it matched and its rule - from the
+     * parse tree, walked with CoffeeFilter's TreeBuilder callbacks, which have each nonterminal's mark and extents: a
+     * nonterminal marked ^ is an element, @ an attribute of the element it's in - with what's in it as its text - and -
+     * neither, as are CoffeeFilter's own ($...). "nodes": [{"kind", "name", "rule", "start", "end"}], in characters.
+     * For an ambiguous parse, the tree walked may not be the one getTree() chose - the extension checks the names match
+     */
+    private static void nodes(Object parseResult, Json.Obj result) {
+        try {
+            final List<Object> nodes = new ArrayList<Object>();
+            Class<?> builderClass = Class.forName("org.nineml.coffeegrinder.trees.TreeBuilder");
+            Object builder = java.lang.reflect.Proxy.newProxyInstance(builderClass.getClassLoader(), new Class<?>[] { builderClass }, new java.lang.reflect.InvocationHandler() {
+                // within an attribute: what's in it is its text
+                private int inAttribute = 0;
+                private final java.util.ArrayDeque<String> marks = new java.util.ArrayDeque<String>();
+
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    String name = method.getName();
+                    if ("startNonterminal".equals(name)) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, String> attributes = (Map<String, String>) args[1];
+                        String mark = attributes == null ? null : attributes.get(MARK_ATTRIBUTE);
+                        String rule = (String) call(args[0], "getName");
+                        String outputName = attributes == null ? null : attributes.get(NAME_ATTRIBUTE);
+                        marks.push(mark == null ? "^" : mark);
+                        if (inAttribute == 0 && !rule.startsWith("$") && ("^".equals(mark) || "@".equals(mark))) {
+                            nodes.add(Json.obj().with("kind", "@".equals(mark) ? "attribute" : "element").with("name", outputName != null ? outputName : rule)
+                                .with("rule", rule).with("start", args[2]).with("end", args[3]));
+                        }
+                        if ("@".equals(mark)) {
+                            inAttribute++;
+                        }
+                    } else if ("endNonterminal".equals(name)) {
+                        if ("@".equals(marks.pop())) {
+                            inAttribute--;
+                        }
+                    } else if ("hashCode".equals(name)) {
+                        return System.identityHashCode(proxy);
+                    } else if ("equals".equals(name)) {
+                        return proxy == args[0];
+                    } else if ("toString".equals(name)) {
+                        return "IxmlParse.nodes";
+                    }
+                    return null;
+                }
+            });
+            Object arborist = call(parseResult, "getArborist");
+            arborist.getClass().getMethod("getTree", builderClass).invoke(arborist, builder);
+            result.with("nodes", nodes);
+        } catch (Exception | LinkageError e) {
+            // no mapping
+        }
+    }
+
+    /**
+     * Where the parse is ambiguous: the forest's ambiguous nodes, each with its rule, the input it matched and the ways
+     * it matched - each the symbols of a family, e.g. "expr, '+', expr". "ambiguities": [{"rule", "start", "end",
+     * "ways"}], in characters
+     */
+    private static void ambiguities(Object parseResult, Json.Obj result) {
+        try {
+            Object forest = call(parseResult, "getForest");
+            List<Object> ambiguities = new ArrayList<Object>();
+            for (Object node : (List<?>) call(forest, "getAmbiguousNodes")) {
+                Object symbol = call(node, "getSymbol");
+                String rule = symbol != null && symbol.getClass().getSimpleName().equals("NonterminalSymbol") ? (String) call(symbol, "getName") : null;
+                List<Object> ways = new ArrayList<Object>();
+                for (Object family : (List<?>) call(node, "getFamilies")) {
+                    Object[] rhs = (Object[]) call(family, "getRightHandSide");
+                    StringBuilder way = new StringBuilder();
+                    for (Object part : rhs == null ? new Object[0] : rhs) {
+                        way.append(way.length() > 0 ? ", " : "").append(part);
+                    }
+                    ways.add(way.toString());
+                }
+                ambiguities.add(Json.obj().with("rule", rule).with("start", node.getClass().getField("leftExtent").get(node))
+                    .with("end", node.getClass().getField("rightExtent").get(node)).with("ways", ways));
+            }
+            result.with("ambiguities", ambiguities);
+        } catch (Exception | LinkageError e) {
+            // not said where
+        }
     }
 
     /**

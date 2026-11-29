@@ -69,7 +69,8 @@ suite('Saxon\'s lib jars for invisible-xml()', () => {
 
 	test('a stylesheet calling invisible-xml() runs with the task\'s classpath - with a Saxon-PE or EE 13 jar in XSPEC_SAXON_JAR', function () {
 		const jar = process.env.XSPEC_SAXON_JAR;
-		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0) {
+		// invisible-xml() needs Saxon-PE or EE: Saxon-HE can't turn on syntax extensions
+		if (!jar || !fs.existsSync(jar) || SaxonLib.jarsFor(jar).length === 0 || /saxon-he/i.test(path.basename(jar))) {
 			this.skip();
 		}
 		this.timeout(60000);

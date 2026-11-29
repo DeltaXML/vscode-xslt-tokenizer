@@ -15,6 +15,8 @@ import { XPathQueryServer } from './xpathQueryServer';
 import { XSpecRunner } from './xspecRunner';
 import { XsltDebug } from './xsltDebug';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
+import { IxmlMappedNode, IxmlMapping, IxmlNode } from './ixmlMapping';
+import { IxmlNavigation } from './ixmlNavigation';
 
 // the result of parsing a sample input with a grammar (see IxmlParse.java)
 export interface IxmlParseResult {
@@ -34,6 +36,10 @@ export interface IxmlParseResult {
 	terminalStart?: number;
 	permittedHere?: boolean;
 	rules?: string[];
+	// for a parse that succeeded: the result's elements and attributes, with the input each matched and its rule; where
+	// it's ambiguous, in characters
+	nodes?: IxmlNode[];
+	ambiguities?: { rule?: string; start: number; end: number; ways: string[] }[];
 	error?: { message: string; noCoffeeFilter?: boolean };
 }
 
@@ -45,6 +51,9 @@ interface Session {
 	timer?: NodeJS.Timeout;
 	// the parse awaited: a newer one supersedes it
 	generation: number;
+	// the result's nodes mapped to the sample's text - as it was parsed, its version - and the rules
+	mapping?: IxmlMappedNode[];
+	sampleVersion?: number;
 }
 
 // the Invisible XML grammar builder: a grammar (.ixml) with a sample input beside it, and the XML it parses the input
@@ -70,6 +79,11 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	public readonly onDidChange = this.changed.event;
 	private readonly server = new XPathQueryServer();
 	private readonly diagnostics = vscode.languages.createDiagnosticCollection('ixml-sample');
+	// where the node at the cursor is: in the sample, the result and the grammar
+	private readonly highlight = vscode.window.createTextEditorDecorationType({
+		backgroundColor: new vscode.ThemeColor('editor.wordHighlightStrongBackground'),
+		borderColor: new vscode.ThemeColor('editor.wordHighlightStrongBorder'), borderStyle: 'solid', borderWidth: '1px'
+	});
 
 	private constructor(private readonly context: vscode.ExtensionContext) { }
 
@@ -86,7 +100,72 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 				if (document.uri.scheme === IxmlBuilder.scheme) {
 					builder.close(document.uri);
 				}
-			}));
+			}),
+			builder.highlight,
+			vscode.window.onDidChangeTextEditorSelection((event) => builder.selectionChanged(event.textEditor)),
+			vscode.languages.registerHoverProvider({ scheme: 'file' }, { provideHover: (document, position) => builder.sampleHover(document, position) }));
+	}
+
+	// for testing: the node of a session's result at an offset in its sample
+	public static nodeAtSample(grammar: vscode.Uri, offset: number): IxmlMappedNode | undefined {
+		const session = IxmlBuilder.instance?.sessions.get(grammar.toString());
+		return session?.mapping ? IxmlMapping.atInput(session.mapping, offset) : undefined;
+	}
+
+	// the session whose sample or result the document is - with its mapping, if it's for the sample's text
+	private sessionOf(document: vscode.TextDocument): { session: Session; inSample: boolean } | undefined {
+		for (const session of this.sessions.values()) {
+			if (document.uri.toString() === session.result.toString()) {
+				return { session, inSample: false };
+			}
+			if (document.uri.toString() === session.sample.toString()) {
+				return { session, inSample: true };
+			}
+		}
+		return undefined;
+	}
+
+	// the cursor in the sample or result: its node highlighted in the other, and its rule in the grammar
+	private selectionChanged(editor: vscode.TextEditor) {
+		const found = this.sessionOf(editor.document);
+		if (!found) {
+			return;
+		}
+		const { session, inSample } = found;
+		const mapping = session.mapping && (!inSample || session.sampleVersion === editor.document.version) ? session.mapping : undefined;
+		const offset = editor.document.offsetAt(editor.selection.active);
+		const node = mapping ? (inSample ? IxmlMapping.atInput(mapping, offset) : IxmlMapping.atResult(mapping, offset)) : undefined;
+		const editors = vscode.window.visibleTextEditors;
+		const show = (uri: vscode.Uri, ranges: (document: vscode.TextDocument) => vscode.Range[], reveal: boolean) => {
+			for (const e of editors.filter((e) => e.document.uri.toString() === uri.toString())) {
+				const r = node ? ranges(e.document) : [];
+				e.setDecorations(this.highlight, r);
+				if (reveal && r.length > 0) {
+					e.revealRange(r[0], vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+				}
+			}
+		};
+		show(session.sample, (d) => [new vscode.Range(d.positionAt(node!.inputStart), d.positionAt(node!.inputEnd))], !inSample);
+		show(session.result, (d) => [new vscode.Range(d.positionAt(node!.nameStart), d.positionAt(node!.nameEnd))], inSample);
+		show(session.grammar, (d) => {
+			const rule = IxmlNavigation.grammar(d).rules.find((r) => r.name === node!.rule);
+			return rule ? [new vscode.Range(d.positionAt(rule.nameToken.start), d.positionAt(rule.nameToken.end))] : [];
+		}, true);
+	}
+
+	// in the sample: the path to the result's node there, and its rule
+	private sampleHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
+		const found = this.sessionOf(document);
+		if (!found?.inSample || !found.session.mapping || found.session.sampleVersion !== document.version) {
+			return undefined;
+		}
+		const node = IxmlMapping.atInput(found.session.mapping, document.offsetAt(position));
+		if (!node) {
+			return undefined;
+		}
+		const md = new vscode.MarkdownString();
+		md.appendMarkdown(`Invisible XML: \`${IxmlMapping.path(node)}\` - rule \`${node.rule}\``);
+		return new vscode.Hover(md, new vscode.Range(document.positionAt(node.inputStart), document.positionAt(node.inputEnd)));
 	}
 
 	// for testing: the session's result for a grammar, once its parse is done
@@ -206,8 +285,11 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		if (generation !== session.generation) {
 			return;
 		}
-		this.diagnostics.set(session.sample, IxmlBuilder.sampleDiagnostics(sample, result));
-		this.show(session, IxmlBuilder.resultText(result, path.basename(session.grammar.fsPath), path.basename(session.sample.fsPath), input));
+		this.diagnostics.set(session.sample, [...IxmlBuilder.sampleDiagnostics(sample, result), ...IxmlBuilder.ambiguityDiagnostics(sample, result)]);
+		const content = IxmlBuilder.resultText(result, path.basename(session.grammar.fsPath), path.basename(session.sample.fsPath), input);
+		session.mapping = result.nodes ? IxmlMapping.map(result.nodes, input, content) : undefined;
+		session.sampleVersion = sample.version;
+		this.show(session, content);
 	}
 
 	// in the Java process kept running - stopped if it takes too long
@@ -254,6 +336,20 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		const diagnostic = new vscode.Diagnostic(range, failure.message, vscode.DiagnosticSeverity.Error);
 		diagnostic.source = XsltTokenDiagnostics.source;
 		return [diagnostic];
+	}
+
+	// where the parse is ambiguous: a warning for each place, with the rule and how many ways it matches
+	public static ambiguityDiagnostics(sample: vscode.TextDocument, result: IxmlParseResult): vscode.Diagnostic[] {
+		const text = sample.getText();
+		const characters = [...text];
+		const offsetOf = (index: number) => characters.slice(0, Math.max(0, Math.min(index, characters.length))).join('').length;
+		return (result.ambiguities ?? []).map((a) => {
+			const range = new vscode.Range(sample.positionAt(offsetOf(a.start)), sample.positionAt(offsetOf(a.end)));
+			const what = a.rule && !a.rule.startsWith('$') ? `'${a.rule}' matches this` : 'this can be matched';
+			const diagnostic = new vscode.Diagnostic(range, `Invisible XML: ambiguous - ${what} in ${a.ways.length} ways; the result shows one`, vscode.DiagnosticSeverity.Warning);
+			diagnostic.source = XsltTokenDiagnostics.source;
+			return diagnostic;
+		});
 	}
 
 	// what the failed parse found, and expected - where, as UTF-16 offsets in the input, and its 0-based line and column
