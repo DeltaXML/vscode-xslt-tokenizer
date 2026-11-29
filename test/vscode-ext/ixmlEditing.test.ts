@@ -134,3 +134,57 @@ suite('Invisible XML: editing', () => {
 		assert.deepEqual(IxmlEditing.closest('month', ['day']), []);
 	});
 });
+
+suite('Invisible XML: escapes in strings, and typing in strings and comments', () => {
+	const fixed = (text: string) => {
+		const grammar = IxmlParser.parse(text);
+		const problem = grammar.problems.find((p) => p.code === 'string-escape');
+		assert.isDefined(problem, `a string-escape problem in ${text}`);
+		const r = IxmlEditing.withoutEscapes(grammar, text, problem!.start)!;
+		return text.substring(0, r.start) + r.text + text.substring(problem!.end);
+	};
+
+	test('a string with \\n, \\r or \\t: information - ixml strings have no escapes', () => {
+		const [problem] = IxmlParser.parse('a: "x\\ny".').problems;
+		assert.deepEqual([problem.severity, problem.code, problem.message],
+			['information', 'string-escape', 'ixml strings have no escapes: "\\n" is a backslash and \'n\' - for a line feed, use #a']);
+		assert.deepEqual(IxmlParser.parse('a: "x\\\\y", "C:\\\\path".').problems.filter((p) => p.code === 'string-escape').length, 0);
+	});
+
+	test('the quick fix: the string split around encoded characters - with its mark or insertion on each part, in brackets when it isn\'t a term of its own, and in a set as members', () => {
+		assert.strictEqual(fixed('a: "x\\ny".'), 'a: "x", #a, "y".');
+		assert.strictEqual(fixed('a: b, "\\t", c.'), 'a: b, #9, c.');
+		assert.strictEqual(fixed('a: "x\\r\\ny"+.'), 'a: ("x", #d, #a, "y")+.');
+		assert.strictEqual(fixed('a: -"x\\ny".'), 'a: -"x", -#a, -"y".');
+		assert.strictEqual(fixed('a: +"x\\ny".'), 'a: +"x", +#a, +"y".');
+		assert.strictEqual(fixed('a: ["a\\nb"; "c"].'), 'a: ["ab"; #a; "c"].');
+		assert.strictEqual(fixed('a: \'say \'\'x\'\'\\n\'.'), 'a: \'say \'\'x\'\'\', #a.');
+	});
+
+	test('typing: in a comment or string, quotes and brackets aren\'t closed - VS Code knows where they are from the grammar', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-typing-')));
+		const file = path.join(dir, 'typing.ixml');
+		fs.writeFileSync(file, 'a: "x  y". { don  }\n');
+		const document = await vscode.workspace.openTextDocument(file);
+		const editor = await vscode.window.showTextDocument(document);
+		try {
+			const typeAt = async (offset: number, text: string) => {
+				editor.selection = new vscode.Selection(document.positionAt(offset), document.positionAt(offset));
+				await vscode.commands.executeCommand('type', { text });
+			};
+			// a string's tokens and a comment's - the grammar's - may come a moment after the document opens
+			for (let i = 0; i < 20; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			await typeAt(document.getText().indexOf('don') + 3, '\'');
+			await typeAt(document.getText().indexOf('x ') + 2, '(');
+			assert.strictEqual(document.getText(), 'a: "x ( y". { don\'  }\n');
+			// outside them, closed as usual
+			await typeAt(document.getText().length - 1, ' (');
+			assert.strictEqual(document.getText(), 'a: "x ( y". { don\'  } ()\n');
+		} finally {
+			await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+		}
+	});
+});

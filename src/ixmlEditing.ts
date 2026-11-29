@@ -9,7 +9,7 @@
  */
 import * as vscode from 'vscode';
 import { IxmlToken, IxmlTokenType as T } from './ixmlLexer';
-import { IxmlGrammar, IxmlProblemCode, IxmlRule, ixmlClasses } from './ixmlParser';
+import { IxmlGrammar, IxmlParser, IxmlProblemCode, IxmlRule, ixmlClasses } from './ixmlParser';
 import { IxmlNavigation } from './ixmlNavigation';
 import { IxmlHover } from './ixmlHover';
 
@@ -215,6 +215,13 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 				}
 				break;
 			}
+			case 'string-escape': {
+				const replacement = IxmlEditing.withoutEscapes(grammar, text, offset);
+				if (replacement) {
+					fix('Use encoded characters for the escapes, e.g. #a for \\n', replace(replacement.text, document.positionAt(replacement.start), diagnostic.range.end), true);
+				}
+				break;
+			}
 			case 'unused-rule': {
 				const rule = grammar.rules.find((r) => r.nameToken.start === offset);
 				if (rule) {
@@ -295,6 +302,43 @@ export class IxmlEditing implements vscode.CompletionItemProvider, vscode.CodeAc
 			action(`Rename '${name}' in the output ${definition ? 'everywhere' : 'here'} (${name}>…)${version ? ' - and make the grammar ixml 1.1' : ''}`, edit);
 		}
 		return actions;
+	}
+
+	// a string with what other languages write as escapes, e.g. "a\nb", as ixml writes it: its parts, with encoded
+	// characters between them - "a", #a, "b". With its mark or insertion on each part, and in brackets unless it's a
+	// term of its own, e.g. not before a repeat. In a set, the string's characters, then the encoded ones: "ab"; #a
+	public static withoutEscapes(grammar: IxmlGrammar, text: string, offset: number): { start: number; text: string } | undefined {
+		const significant = grammar.tokens.filter((t) => t.type !== T.Comment);
+		const index = significant.findIndex((t) => t.type === T.String && t.start === offset);
+		const token = significant[index];
+		if (!token || token.unterminated) {
+			return undefined;
+		}
+		const raw = text.substring(token.start, token.end);
+		const quote = raw[0];
+		// the parts, with any doubled quotes as they are
+		const parts = raw.substring(1, raw.length - 1).split(/(\\[nrt])/).filter((p) => p !== '')
+			.map((p) => IxmlParser.escapes[p] ? { hex: IxmlParser.escapes[p].hex } : { string: `${quote}${p}${quote}` });
+		const before = significant.slice(0, index);
+		const lastOpen = before.map((t) => t.type).lastIndexOf(T.OpenSet);
+		if (lastOpen >= 0 && !before.slice(lastOpen).some((t) => t.type === T.CloseSet || t.type === T.Period)) {
+			const characters = parts.filter((p) => p.string).map((p) => p.string!.substring(1, p.string!.length - 1)).join('');
+			const hexes = [...new Set(parts.filter((p) => p.hex).map((p) => p.hex!))];
+			return { start: token.start, text: [...(characters ? [`${quote}${characters}${quote}`] : []), ...hexes].join('; ') };
+		}
+		const previous = significant[index - 1];
+		const prefixed = previous && (previous.type === T.Mark || previous.type === T.Insertion) ? previous : undefined;
+		const prefix = prefixed ? text.substring(prefixed.start, prefixed.end) : '';
+		const items = parts.map((p) => prefix + (p.hex ?? p.string));
+		const start = prefixed ? prefixed.start : token.start;
+		if (items.length === 1) {
+			return { start, text: items[0] };
+		}
+		const termBefore = significant[index - (prefixed ? 2 : 1)];
+		const termAfter = significant[index + 1];
+		const wholeTerm = (!termBefore || [T.Define, T.Comma, T.Alternative, T.OpenParen].includes(termBefore.type)) &&
+			(!termAfter || [T.Comma, T.Alternative, T.Period, T.CloseParen].includes(termAfter.type));
+		return { start, text: wholeTerm ? items.join(', ') : `(${items.join(', ')})` };
 	}
 
 	// the mark before the name at the offset

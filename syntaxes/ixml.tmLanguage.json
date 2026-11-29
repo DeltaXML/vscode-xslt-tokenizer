@@ -1,0 +1,33 @@
+{
+	"$comment": "Invisible XML: only strings and comments - so VS Code knows where they are, for auto-closing quotes and brackets, and bracket matching. The colors come from the extension's semantic tokens (IxmlSemanticTokens)",
+	"name": "Invisible XML",
+	"scopeName": "source.ixml",
+	"patterns": [
+		{ "include": "#comment" },
+		{ "include": "#string" }
+	],
+	"repository": {
+		"comment": {
+			"name": "comment.block.ixml",
+			"begin": "\\{",
+			"end": "\\}",
+			"patterns": [{ "include": "#comment" }]
+		},
+		"string": {
+			"patterns": [
+				{
+					"name": "string.quoted.double.ixml",
+					"begin": "\"",
+					"end": "\"(?!\")|$",
+					"patterns": [{ "name": "constant.character.escape.ixml", "match": "\"\"" }]
+				},
+				{
+					"name": "string.quoted.single.ixml",
+					"begin": "'",
+					"end": "'(?!')|$",
+					"patterns": [{ "name": "constant.character.escape.ixml", "match": "''" }]
+				}
+			]
+		}
+	}
+}

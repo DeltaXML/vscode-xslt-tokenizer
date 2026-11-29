@@ -65,7 +65,8 @@
 	"contributes": {
 		"configurationDefaults": {
 			"[ixml]": {
-				"editor.wordBasedSuggestions": "off"
+				"editor.wordBasedSuggestions": "off",
+				"editor.semanticHighlighting.enabled": true
 			},
 			"[xslt]": {
 				"editor.defaultFormatter": "deltaxml.xslt-xpath",
@@ -2376,6 +2377,11 @@
 			}
 		],
 		"grammars": [
+			{
+				"language": "ixml",
+				"scopeName": "source.ixml",
+				"path": "./syntaxes/ixml.tmLanguage.json"
+			},
 			{
 				"language": "xpath-signature",
 				"scopeName": "source.xpath-signature",

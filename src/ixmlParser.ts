@@ -25,7 +25,7 @@ export interface IxmlProblem {
 }
 
 export type IxmlProblemCode = 'undefined-rule' | 'duplicate-rule' | 'root-attribute' | 'unused-rule' | 'unmatchable-rule' | 'unknown-class' |
-	'terminal-attribute' | 'unknown-version' | 'renaming-version';
+	'terminal-attribute' | 'unknown-version' | 'renaming-version' | 'string-escape';
 
 export interface IxmlNonterminal { kind: 'nonterminal'; name: IxmlToken; alias?: IxmlToken; serialized: IxmlSerialization }
 export interface IxmlLiteral { kind: 'literal'; token: IxmlToken; mark?: IxmlToken }
@@ -329,9 +329,22 @@ export class IxmlParser {
 	}
 
 	// a string isn't empty; a hex character is a Unicode character, not a surrogate
+	// the encoded characters for what other languages write as escapes in strings: ixml has none
+	public static readonly escapes: { [escape: string]: { hex: string, name: string } } = {
+		'\\n': { hex: '#a', name: 'a line feed' }, '\\r': { hex: '#d', name: 'a carriage return' }, '\\t': { hex: '#9', name: 'a tab' }
+	};
+
 	private checkCharacters(t: IxmlToken) {
 		if (t.type === T.String && !t.unterminated && IxmlParser.valueOf(this.text, t) === '') {
 			this.error(t, 'A string can\'t be empty');
+		} else if (t.type === T.String) {
+			// e.g. "\n": a backslash and an 'n' - perhaps meant as a line feed
+			const escape = /\\[nrt]/.exec(IxmlParser.valueOf(this.text, t))?.[0];
+			if (escape) {
+				const { hex, name } = IxmlParser.escapes[escape];
+				this.problems.push({ start: t.start, end: t.end, severity: 'information', code: 'string-escape',
+					message: `ixml strings have no escapes: "${escape}" is a backslash and '${escape[1]}' - for ${name}, use ${hex}` });
+			}
 		} else if (t.type === T.Hex) {
 			const digits = this.textOf(t).substring(1);
 			const value = digits.length > 6 ? Infinity : parseInt(digits, 16);
