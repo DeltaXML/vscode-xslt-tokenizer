@@ -222,6 +222,17 @@
 		],
 		"commands": [
 			{
+				"command": "xslt-xpath.ixmlOpenBuilder",
+				"title": "Open Grammar Builder",
+				"category": "Invisible XML",
+				"icon": "$(beaker)"
+			},
+			{
+				"command": "xslt-xpath.ixmlChooseSample",
+				"title": "Choose the Grammar Builder's Sample Input...",
+				"category": "Invisible XML"
+			},
+			{
 				"command": "xslt-xpath.setUpClaudeMcp",
 				"title": "Set Up MCP Server for Claude Code",
 				"category": "XSLT"
@@ -693,6 +704,11 @@
 			],
 			"editor/title": [
 				{
+					"command": "xslt-xpath.ixmlOpenBuilder",
+					"when": "resourceLangId == ixml",
+					"group": "navigation"
+				},
+				{
 					"command": "xslt-xpath.quickRunXml",
 					"alt": "xslt-xpath.quickRunSwitchProcessor",
 					"when": "resourceLangId == xml",
@@ -837,6 +853,14 @@
 				}
 			],
 			"commandPalette": [
+				{
+					"command": "xslt-xpath.ixmlOpenBuilder",
+					"when": "editorLangId == ixml"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "editorLangId == ixml"
+				},
 				{
 					"command": "xslt-xpath.checkFolderProblems",
 					"when": "false"
