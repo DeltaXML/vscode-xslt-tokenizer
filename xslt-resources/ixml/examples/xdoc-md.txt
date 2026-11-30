@@ -1,0 +1,10 @@
+Converts a date such as **12 March 2026** to an `xs:date`.
+Two-digit years are taken as 20xx.
+
+@param $date the date, as text
+@param $strict whether to reject a date
+  without a year - continued on the next line
+@field 'day of month' the day, from 1 to 31
+@return the date, or an empty sequence if it can't be read
+@see iso-date#2
+@since 2.3.0

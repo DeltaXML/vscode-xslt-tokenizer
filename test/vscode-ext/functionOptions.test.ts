@@ -14,6 +14,7 @@ import { XSLTConfiguration } from '../../src/languageConfigurations';
 import { DocumentTypes, XslLexer } from '../../src/xslLexer';
 import { XsltTokenDiagnostics } from '../../src/xsltTokenDiagnostics';
 import { revertAndCloseEditorsIn } from './testEditors';
+import { ItemTypeSupport } from '../../src/itemTypeSupport';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'function-options-'));
 let fileCount = 0;
@@ -59,7 +60,16 @@ async function completionLabels(body: string, marker = '|', version = '3.0') {
 }
 
 suite('Built-in function options and system properties', () => {
+	// XSLT 3.0 here is without item types, whatever the setting is - an earlier suite may leave it on
+	let before40: boolean | undefined;
+	suiteSetup(() => {
+		const inspected = vscode.workspace.getConfiguration(ItemTypeSupport.section).inspect(ItemTypeSupport.setting);
+		console.log('PROBE itemTypes', ItemTypeSupport.isEnabledBefore40(), JSON.stringify(inspected), JSON.stringify(vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath)));
+		before40 = ItemTypeSupport.before40Override;
+		ItemTypeSupport.before40Override = false;
+	});
 	suiteTeardown(async () => {
+		ItemTypeSupport.before40Override = before40;
 		await revertAndCloseEditorsIn(folder);
 	});
 

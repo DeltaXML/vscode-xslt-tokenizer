@@ -161,10 +161,14 @@
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"lint_file\")",
       "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML|MCP tool input_rules|XSLT import precedence|Import index')",
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"title bar\")",
-      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML' --invert)"
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML' --invert)",
+      "Bash(cp /private/tmp/claude-502/-Users-phil-fearon-dev-vscode-xslt-tokenizer/5af03f9c-2dc0-4b67-9119-1cd96efc3295/scratchpad/xdoc-md.txt *)",
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Built-in function options')",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XSLT 3.0 with item types|Built-in function options\")"
     ],
     "additionalDirectories": [
-      "/Users/phil.fearon/Documents/github/xdm-viewer/tests"
+      "/Users/phil.fearon/Documents/github/xdm-viewer/tests",
+      "/Users/phil.fearon/dev/vscode-xslt-tokenizer/xslt-resources/ixml/examples"
     ]
   }
 }
