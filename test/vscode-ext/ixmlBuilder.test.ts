@@ -270,8 +270,17 @@ suite('Invisible XML: syntax reference', () => {
 			assert.lengthOf(labels(), 4);
 			assert.include(labels()[3], '(ixml reference)');
 			assert.isTrue(IxmlReference.isOpen);
-			// closed by the user: the builder opens without it
+			// its panel disposed, as when the window closes or reloads - the tab kept - is not the user closing it
+			IxmlReference.closeQuietly();
+			await new Promise((r) => setTimeout(r, 100));
+			assert.isTrue(IxmlReference.wanted, 'still wanted after its panel was disposed');
+			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'dates');
+			await referenceShown();
+			// closed by the user - its tab closed: the builder opens without it
 			await vscode.window.tabGroups.close(vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputWebview));
+			for (let i = 0; i < 50 && IxmlReference.wanted; i++) {
+				await new Promise((r) => setTimeout(r, 20));
+			}
 			assert.isFalse(IxmlReference.wanted);
 			await vscode.commands.executeCommand(IxmlBuilder.exampleCommand, 'dates');
 			assert.lengthOf(labels(), 3);

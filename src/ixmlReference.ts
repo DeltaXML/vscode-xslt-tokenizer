@@ -20,13 +20,21 @@ export class IxmlReference {
 	private static readonly closedKey = 'ixml.referenceClosed';
 	private static panel: vscode.WebviewPanel | undefined;
 	private static context: vscode.ExtensionContext;
-	// closed by the extension, e.g. to move it: not by the user
-	private static closing = false;
+	// closed by the extension until then - e.g. by a test - not by the user
+	private static closingUntil = 0;
 
 	public static activate(context: vscode.ExtensionContext) {
 		IxmlReference.context = context;
 		// Show Syntax Reference is registered by the builder, which lays it out
 		context.subscriptions.push(
+			// closed by the user: its tab closed in the window. Not when its panel's disposed - that's also when the window
+			// closes or reloads, when the tab's kept, to be restored
+			vscode.window.tabGroups.onDidChangeTabs((event) => {
+				const closed = event.closed.some((tab) => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith(IxmlReference.viewType));
+				if (closed && Date.now() > IxmlReference.closingUntil) {
+					IxmlReference.context.globalState.update(IxmlReference.closedKey, true);
+				}
+			}),
 			// shown again after a reload
 			vscode.window.registerWebviewPanelSerializer(IxmlReference.viewType, {
 				deserializeWebviewPanel: async (panel: vscode.WebviewPanel) => IxmlReference.adopt(panel)
@@ -59,14 +67,15 @@ export class IxmlReference {
 	}
 
 	private static adopt(panel: vscode.WebviewPanel) {
+		// a close from now on is the user's
+		IxmlReference.closingUntil = 0;
 		IxmlReference.panel = panel;
 		panel.title = IxmlReference.title;
 		panel.iconPath = vscode.Uri.joinPath(IxmlReference.context.extensionUri, 'resources', 'icons', 'ixml.svg');
 		panel.webview.html = IxmlReference.html();
 		panel.onDidDispose(() => {
-			IxmlReference.panel = undefined;
-			if (!IxmlReference.closing) {
-				IxmlReference.context.globalState.update(IxmlReference.closedKey, true);
+			if (IxmlReference.panel === panel) {
+				IxmlReference.panel = undefined;
 			}
 		});
 	}
@@ -106,9 +115,9 @@ ${body}
 	// for the builder: closed without counting as the user's, e.g. before a layout that shows it again
 	public static closeQuietly() {
 		if (IxmlReference.panel) {
-			IxmlReference.closing = true;
+			// its tab's closed a moment after
+			IxmlReference.closingUntil = Date.now() + 2000;
 			IxmlReference.panel.dispose();
-			IxmlReference.closing = false;
 		}
 	}
 }
