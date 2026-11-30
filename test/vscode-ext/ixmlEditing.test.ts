@@ -36,7 +36,10 @@ suite('Invisible XML: editing', () => {
 	const apply = async (document: vscode.TextDocument, action: vscode.CodeAction | undefined) => {
 		assert.isDefined(action, 'the action');
 		await vscode.workspace.applyEdit(action!.edit!);
-		return document.getText();
+		const text = document.getText();
+		// saved: a document left with unsaved changes stops a later test that closes all editors, with a save prompt
+		await document.save();
+		return text;
 	};
 	const problems = async (document: vscode.TextDocument) => {
 		for (let i = 0; i < 50 && vscode.languages.getDiagnostics(document.uri).length === 0; i++) {

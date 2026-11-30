@@ -131,10 +131,12 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 		builder.files = IxmlBuilderFiles.register(context);
 		context.subscriptions.push(builder.changed, builder.diagnostics, { dispose: () => builder.server.dispose() },
 			vscode.workspace.registerTextDocumentContentProvider(IxmlBuilder.scheme, builder),
-			vscode.commands.registerCommand(IxmlBuilder.openCommand, (uri?: vscode.Uri, inputFrom?: vscode.Uri) => builder.open(uri, inputFrom)),
-			vscode.commands.registerCommand(IxmlBuilder.chooseSampleCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.loadInput(uri, file)),
-			vscode.commands.registerCommand(IxmlBuilder.exampleCommand, (name?: string, newName?: string) => builder.newFromExample(name, newName)),
-			vscode.commands.registerCommand(IxmlBuilder.saveGrammarCommand, (uri?: vscode.Uri, file?: vscode.Uri) => builder.saveGrammarAs(uri, file)),
+			// from an editor's title bar or menu, the arguments are the editor's resource and an object for its group - so
+			// each argument is used only when it's of the type expected
+			vscode.commands.registerCommand(IxmlBuilder.openCommand, (uri?: unknown, inputFrom?: unknown) => builder.open(IxmlBuilder.uriArg(uri), IxmlBuilder.uriArg(inputFrom))),
+			vscode.commands.registerCommand(IxmlBuilder.chooseSampleCommand, (uri?: unknown, file?: unknown) => builder.loadInput(IxmlBuilder.uriArg(uri), IxmlBuilder.uriArg(file))),
+			vscode.commands.registerCommand(IxmlBuilder.exampleCommand, (name?: unknown, newName?: unknown) => builder.newFromExample(IxmlBuilder.stringArg(name), IxmlBuilder.stringArg(newName))),
+			vscode.commands.registerCommand(IxmlBuilder.saveGrammarCommand, (uri?: unknown, file?: unknown) => builder.saveGrammarAs(IxmlBuilder.uriArg(uri), IxmlBuilder.uriArg(file))),
 			vscode.commands.registerCommand(IxmlReference.showCommand, () => builder.showReference()),
 			vscode.workspace.onDidChangeTextDocument((event) => builder.changedDocument(event.document, false)),
 			vscode.workspace.onDidSaveTextDocument((document) => builder.changedDocument(document, true)),
@@ -146,6 +148,14 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			builder.highlight,
 			vscode.window.onDidChangeTextEditorSelection((event) => builder.selectionChanged(event.textEditor)),
 			vscode.languages.registerHoverProvider({ scheme: IxmlBuilderFiles.scheme }, { provideHover: (document, position) => builder.sampleHover(document, position) }));
+	}
+
+	private static uriArg(arg: unknown): vscode.Uri | undefined {
+		return arg instanceof vscode.Uri ? arg : undefined;
+	}
+
+	private static stringArg(arg: unknown): string | undefined {
+		return typeof arg === 'string' ? arg : undefined;
 	}
 
 	// for testing: the node of a session's result at an offset in its sample

@@ -293,6 +293,22 @@ suite('Invisible XML: syntax reference', () => {
 	});
 });
 
+suite('Invisible XML: builder commands from an editor\'s title bar', () => {
+	test('Open Grammar Builder with the arguments a title bar button gives - the editor\'s resource, and an object for its group', async () => {
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-title-')));
+		const grammar = vscode.Uri.file(path.join(dir, 'title.ixml'));
+		fs.writeFileSync(grammar.fsPath, 'title: "x".\n');
+		try {
+			await vscode.commands.executeCommand(IxmlBuilder.openCommand, grammar, { groupId: 1 });
+			assert.isDefined(IxmlBuilder.inputFor(grammar), 'the builder opened, not an error for the group object');
+			assert.include(vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => t.label)), '(ixml input) title');
+		} finally {
+			await closeBuilder(dir);
+		}
+	});
+});
+
 suite('Invisible XML: where an ambiguous parse differs', () => {
 	test('the characters the two ways give to different rules - here a line end, to newline or url - with each rule\'s terminal that can match it, in the grammar', async () => {
 		const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ixml-ambiguity-')));
