@@ -235,7 +235,8 @@
 			{
 				"command": "xslt-xpath.ixmlChooseSample",
 				"title": "Load the Grammar Builder's Input from a File...",
-				"category": "Invisible XML"
+				"category": "Invisible XML",
+				"icon": "$(folder-opened)"
 			},
 			{
 				"command": "xslt-xpath.ixmlShowReference",
@@ -734,6 +735,11 @@
 					"command": "xslt-xpath.ixmlSaveGrammarAs",
 					"when": "resourceLangId == ixml && resourceScheme == ixml-builder",
 					"group": "navigation"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "resourceScheme == ixml-builder && resourceFilename =~ /^\\(ixml input\\) /",
+					"group": "navigation@1"
 				},
 				{
 					"command": "xslt-xpath.ixmlShowReference",

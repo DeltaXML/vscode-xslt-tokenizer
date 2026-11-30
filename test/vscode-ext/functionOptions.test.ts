@@ -63,8 +63,6 @@ suite('Built-in function options and system properties', () => {
 	// XSLT 3.0 here is without item types, whatever the setting is - an earlier suite may leave it on
 	let before40: boolean | undefined;
 	suiteSetup(() => {
-		const inspected = vscode.workspace.getConfiguration(ItemTypeSupport.section).inspect(ItemTypeSupport.setting);
-		console.log('PROBE itemTypes', ItemTypeSupport.isEnabledBefore40(), JSON.stringify(inspected), JSON.stringify(vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath)));
 		before40 = ItemTypeSupport.before40Override;
 		ItemTypeSupport.before40Override = false;
 	});

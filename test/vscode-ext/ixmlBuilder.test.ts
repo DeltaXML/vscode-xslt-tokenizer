@@ -303,6 +303,16 @@ suite('Invisible XML: builder commands from an editor\'s title bar', () => {
 			await vscode.commands.executeCommand(IxmlBuilder.openCommand, grammar, { groupId: 1 });
 			assert.isDefined(IxmlBuilder.inputFor(grammar), 'the builder opened, not an error for the group object');
 			assert.include(vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => t.label)), '(ixml input) title');
+			// the input's title bar button: the input replaced by a file's text - here the file given, as if chosen
+			const file = vscode.Uri.file(path.join(dir, 'title-input.txt'));
+			fs.writeFileSync(file.fsPath, 'x');
+			const input = IxmlBuilder.inputFor(grammar)!;
+			await vscode.commands.executeCommand(IxmlBuilder.chooseSampleCommand, input, file);
+			const inputDocument = await vscode.workspace.openTextDocument(input);
+			for (let i = 0; i < 50 && inputDocument.getText() !== 'x'; i++) {
+				await new Promise((r) => setTimeout(r, 20));
+			}
+			assert.strictEqual(inputDocument.getText(), 'x');
 		} finally {
 			await closeBuilder(dir);
 		}
@@ -417,6 +427,12 @@ suite('Invisible XML: example grammars', () => {
 		const title = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).filter((m) => m.when.includes('resourceLangId == ixml'));
 		assert.deepEqual(title.map((m) => [m.command, m.group]), [[IxmlBuilder.openCommand, 'navigation'], [IxmlBuilder.saveGrammarCommand, 'navigation'],
 			[IxmlReference.showCommand, 'navigation@9'], [IxmlBuilder.exampleCommand, '1_ixml@1'], [IxmlBuilder.chooseSampleCommand, '1_ixml@2']]);
+		// in the input's title bar: loading the input from a file - for (ixml input) editors only
+		const input = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).find((m) => m.command === IxmlBuilder.chooseSampleCommand && m.group === 'navigation@1');
+		assert.isDefined(input);
+		const pattern = /resourceFilename =~ \/(.*)\/$/.exec(input!.when)![1];
+		assert.isTrue(new RegExp(pattern).test('(ixml input) dates'));
+		assert.isFalse(new RegExp(pattern).test('(ixml) dates'));
 	});
 
 });
