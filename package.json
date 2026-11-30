@@ -53,6 +53,7 @@
 	],
 	"activationEvents": [
 		"onWebviewPanel:ixmlReference",
+		"onFileSystem:ixml-builder",
 		"onLanguage:xml",
 		"onLanguage:bpmn",
 		"onCommand:workbench.action.tasks.runTask",

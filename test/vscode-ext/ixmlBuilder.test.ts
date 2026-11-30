@@ -427,6 +427,9 @@ suite('Invisible XML: example grammars', () => {
 		const title = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).filter((m) => m.when.includes('resourceLangId == ixml'));
 		assert.deepEqual(title.map((m) => [m.command, m.group]), [[IxmlBuilder.openCommand, 'navigation'], [IxmlBuilder.saveGrammarCommand, 'navigation'],
 			[IxmlReference.showCommand, 'navigation@9'], [IxmlBuilder.exampleCommand, '1_ixml@1'], [IxmlBuilder.chooseSampleCommand, '1_ixml@2']]);
+		// the extension started for the builder's documents, e.g. restored with the window after a reload - and for the
+		// syntax reference's webview
+		assert.includeMembers(manifest.activationEvents, ['onFileSystem:ixml-builder', 'onWebviewPanel:ixmlReference']);
 		// in the input's title bar: loading the input from a file - for (ixml input) editors only
 		const input = (manifest.contributes.menus['editor/title'] as { command: string; when: string; group: string }[]).find((m) => m.command === IxmlBuilder.chooseSampleCommand && m.group === 'navigation@1');
 		assert.isDefined(input);
