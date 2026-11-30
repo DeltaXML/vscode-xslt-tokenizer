@@ -333,9 +333,9 @@ suite('Invisible XML: example grammars', () => {
 	const examples = path.join(__dirname, '..', '..', '..', 'xslt-resources', 'ixml', 'examples');
 
 	test('each example: a grammar and a sample - with no problems', () => {
-		assert.lengthOf(IxmlBuilder.examples, 7);
+		assert.lengthOf(IxmlBuilder.examples, 8);
 		for (const example of IxmlBuilder.examples) {
-			const grammar = fs.readFileSync(path.join(examples, `${example.name}.ixml`), 'utf8');
+			const grammar = fs.readFileSync(IxmlBuilder.exampleGrammar(examples, example), 'utf8');
 			assert.isTrue(fs.existsSync(path.join(examples, `${example.name}.txt`)), `${example.name}.txt`);
 			assert.deepEqual(IxmlParser.parse(grammar).problems.map((p) => p.message), [], example.name);
 		}
@@ -348,7 +348,7 @@ suite('Invisible XML: example grammars', () => {
 		}
 		this.timeout(60000);
 		const adapter = path.join(__dirname, '..', '..', '..', 'xslt-resources', 'xslt-debugger', 'xslt-debugger.jar');
-		const requests = IxmlBuilder.examples.map((e) => JSON.stringify({ grammar: fs.readFileSync(path.join(examples, `${e.name}.ixml`), 'utf8'),
+		const requests = IxmlBuilder.examples.map((e) => JSON.stringify({ grammar: fs.readFileSync(IxmlBuilder.exampleGrammar(examples, e), 'utf8'),
 			input: fs.readFileSync(path.join(examples, `${e.name}.txt`), 'utf8') })).join('\n') + '\n';
 		const run = cp.spawnSync('java', ['-cp', [adapter, ...SaxonLib.classPath(jar)].join(path.delimiter), IxmlBuilder.mainClass, '--server'], { input: requests, encoding: 'utf8' });
 		const results = run.stdout.trim().split('\n').map((line) => JSON.parse(line) as IxmlParseResult);
@@ -356,6 +356,10 @@ suite('Invisible XML: example grammars', () => {
 		results.forEach((r, i) => assert.deepEqual([IxmlBuilder.examples[i].name, r.succeeded, r.ambiguous], [IxmlBuilder.examples[i].name, true, false], r.tree ?? r.error?.message));
 		// the phone numbers: only the digits
 		assert.include(results[IxmlBuilder.examples.findIndex((e) => e.name === 'phone')].tree, 'national=\'02079460958\'');
+		// xdoc-md: a tag continued on the next line, and a quoted field name without its quotes
+		const note = results[IxmlBuilder.examples.findIndex((e) => e.name === 'xdoc-md')].tree;
+		assert.include(note, '<param name=\'strict\'>whether to reject a date<line>without a year - continued on the next line</line></param>');
+		assert.include(note, '<field name=\'day of month\'>');
 	});
 
 	test('New Grammar from Example: the grammar and input as the builder\'s own documents - one already there kept - and Save Grammar As: a file, with the same input', async () => {

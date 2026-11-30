@@ -86,16 +86,23 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 	public static readonly chooseSampleCommand = 'xslt-xpath.ixmlChooseSample';
 	public static readonly saveGrammarCommand = 'xslt-xpath.ixmlSaveGrammarAs';
 	public static readonly exampleCommand = 'xslt-xpath.ixmlNewFromExample';
-	// the example grammars, each with a sample: in xslt-resources/ixml/examples - name.ixml and name.txt
-	public static readonly examples: { name: string; label: string; description: string }[] = [
+	// the example grammars, each with a sample: in xslt-resources/ixml/examples - name.ixml and name.txt, or for a grammar
+	// the extension uses, the grammar's own file, relative to that folder
+	public static readonly examples: { name: string; label: string; description: string; grammar?: string }[] = [
 		{ name: 'dates', label: 'Dates', description: 'marks: elements, attributes and hidden rules' },
 		{ name: 'csv', label: 'CSV', description: 'repeats with separators (++), line ends (#a), quoted fields' },
 		{ name: 'arithmetic', label: 'Arithmetic', description: 'precedence without ambiguity' },
 		{ name: 'url', label: 'URL', description: 'optional parts (?) and sets that exclude characters (~)' },
 		{ name: 'log', label: 'Log lines', description: 'insertions (+): text that isn\'t in the input' },
 		{ name: 'phone', label: 'Phone numbers', description: 'Unicode classes (Nd), and leaving out characters' },
-		{ name: 'renaming', label: 'Time ranges', description: 'ixml 1.1 renaming: one rule, two names (name>alias)' }
+		{ name: 'renaming', label: 'Time ranges', description: 'ixml 1.1 renaming: one rule, two names (name>alias)' },
+		{ name: 'xdoc-md', label: 'xdoc-md notes', description: 'a real grammar: the documentation notes of xsl:note', grammar: '../../xdoc-md/xdoc-md.ixml' }
 	];
+
+	// an example's grammar file, in the examples folder
+	public static exampleGrammar(examplesFolder: string, example: { name: string; grammar?: string }): string {
+		return path.join(examplesFolder, example.grammar ?? `${example.name}.ixml`);
+	}
 	public static readonly mainClass = 'com.deltaxml.xslt.debug.IxmlParse';
 	public static maxLiveLength = 4000;
 	public static timeoutMs = 10000;
@@ -351,7 +358,7 @@ export class IxmlBuilder implements vscode.TextDocumentContentProvider {
 			grammar = IxmlBuilder.builderUri(`example-${example.name}`, IxmlBuilder.grammarPrefix, example.name);
 			const source = vscode.Uri.joinPath(this.context.extensionUri, 'xslt-resources', 'ixml', 'examples').fsPath;
 			if (!this.files.exists(grammar)) {
-				this.files.write(grammar, fs.readFileSync(path.join(source, `${example.name}.ixml`), 'utf8'));
+				this.files.write(grammar, fs.readFileSync(IxmlBuilder.exampleGrammar(source, example), 'utf8'));
 				this.files.write(IxmlBuilder.builderUri(`example-${example.name}`, IxmlBuilder.inputPrefix, example.name), fs.readFileSync(path.join(source, `${example.name}.txt`), 'utf8'));
 			}
 		} else {
