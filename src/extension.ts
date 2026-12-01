@@ -19,6 +19,7 @@ import { SchXslt2Checks } from './schXslt2Checks';
 import { SchExpandText } from './schExpandText';
 import { SchReferences } from './schReferences';
 import { SchRequired } from './schRequired';
+import { SchXQueryContext } from './schXQueryContext';
 import { DcpValueAttributes } from './dcpValueAttributes';
 import { DcpParameters } from './dcpParameters';
 import { SchHover } from './schHover';
@@ -2058,6 +2059,9 @@ export function activate(context: vscode.ExtensionContext) {
 	}));
 	// Schematron: quick fixes for the attributes ISO Schematron requires that an element is missing (see SchRequired)
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('sch', { provideCodeActions: (document, _range, context) => SchRequired.codeActions(document, context.diagnostics) },
+		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
+	// Schematron with an XQuery query binding: // before a rule context's relative path (see SchXQueryContext)
+	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('sch', { provideCodeActions: (document, _range, context) => SchXQueryContext.codeActions(document, context.diagnostics) },
 		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
 	// DCP: a quick fix adding literalValue to an element with none of literalValue, parameterRef and xpath (see DcpValueAttributes)
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('dcp', { provideCodeActions: (document, _range, context) => DcpValueAttributes.codeActions(document, context.diagnostics) },

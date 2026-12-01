@@ -39,6 +39,7 @@ import { SchXslt2Checks } from './schXslt2Checks';
 import { XSpecUsePackage } from './xspecUsePackage';
 import { SchReferences } from './schReferences';
 import { SchRequired } from './schRequired';
+import { SchXQueryContext } from './schXQueryContext';
 import { DcpValueAttributes } from './dcpValueAttributes';
 import { DcpParameters } from './dcpParameters';
 import { XSpecSchematron } from './xspecSchematron';
@@ -3857,6 +3858,8 @@ export class XsltTokenDiagnostics {
 			allDiagnostics.push(...SchReferences.problems(document));
 			// the attributes ISO Schematron requires that elements are missing, e.g. a rule's context
 			allDiagnostics.push(...SchRequired.problems(document));
+			// with an XQuery query binding, a rule context that's a relative path: selects from the document node only
+			allDiagnostics.push(...SchXQueryContext.problems(document));
 		}
 		if (docType === DocumentTypes.DCP) {
 			// an element with none of literalValue, parameterRef and xpath, or more than one

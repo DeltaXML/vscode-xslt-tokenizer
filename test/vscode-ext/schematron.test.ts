@@ -14,6 +14,7 @@ import { SchXslt2Checks } from '../../src/schXslt2Checks';
 import { SchReferences } from '../../src/schReferences';
 import { SchIncludes } from '../../src/schIncludes';
 import { SchRequired } from '../../src/schRequired';
+import { SchXQueryContext } from '../../src/schXQueryContext';
 import { SchSnippets } from '../../src/schSnippets';
 import { XSpecRunner } from '../../src/xspecRunner';
 import { SchVariables } from '../../src/schVariables';
@@ -522,7 +523,33 @@ suite('Schematron', () => {
 <let name="sev" value="'info'"/>
 <pattern><rule context="a"><report test="$schxslt:phase eq 'A' and identity(1)" severity="$sev">x</report><assert test="1" severity="custom">x</assert></rule></pattern></schema>`), []);
 		// XQuery's functions, e.g. local:add, declared in XQuery
-		assert.deepEqual(await problems(`<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xquery31"><pattern><rule context="a"><report test="local:add(0, 1)">x</report></rule></pattern></schema>`), []);
+		assert.deepEqual(await problems(`<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xquery31"><pattern><rule context="//a"><report test="local:add(0, 1)">x</report></rule></pattern></schema>`), []);
+	});
+
+	test('XQuery binding: a rule context that\'s a relative path selects from the document node - reported, with a quick fix inserting //', async () => {
+		const xquery = (contexts: string[]) => `<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xquery31"><pattern>${contexts.map((c) => `<rule context="${c}"><assert test="1">x</assert></rule>`).join('')}</pattern></schema>`;
+		const relative = ['foo', 'p:foo[@a]', '@id', '*', 'child::foo', 'text()', 'a | b/c', '(a | //b)/c', 'a union b', "foo[. = 'x | y']", 'foo[. = &quot;a|b&quot;]'];
+		const anchored = ['//foo', '/foo', '$nodes', 'key(\'k\', \'v\')', 'root()//a', '.', 'descendant::foo', '//a | //b', 'for $x in //a return $x', "'a'"];
+		const file = path.join(dir, `xquery${count++}.sch`);
+		fs.writeFileSync(file, xquery([...relative, ...anchored]));
+		const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+		const diagnostics = SchXQueryContext.problems(document);
+		assert.deepEqual(diagnostics.map((d) => document.getText(d.range)), relative);
+		assert.isTrue(diagnostics.every((d) => d.severity === vscode.DiagnosticSeverity.Information));
+		assert.match(diagnostics[0].message, /'foo' selects only a root element.*: use \/\/foo$/);
+		assert.match(diagnostics[2].message, /'@id' selects nothing/);
+		// the quick fix: // before each branch from the document node
+		const fixed = SchXQueryContext.codeActions(document, diagnostics).map((action) => {
+			const edits = action.edit!.get(document.uri).map((e) => [document.offsetAt(e.range.start), e.newText] as const).sort((a, b) => b[0] - a[0]);
+			const range = action.diagnostics![0].range;
+			const start = document.offsetAt(range.start);
+			return edits.reduce((value, [offset, insert]) => value.substring(0, offset - start) + insert + value.substring(offset - start), document.getText(range));
+		});
+		assert.deepEqual(fixed, ['//foo', '//p:foo[@a]', '//@id', '//*', '//child::foo', '//text()', '//a | //b/c', '(//a | //b)/c', '//a union //b', "//foo[. = 'x | y']", '//foo[. = &quot;a|b&quot;]']);
+		// not with an XSLT binding, where the context is a pattern
+		const xslt = path.join(dir, `xquery${count++}.sch`);
+		fs.writeFileSync(xslt, xquery(relative).replace('xquery31', 'xslt3'));
+		assert.lengthOf(SchXQueryContext.problems(await vscode.workspace.openTextDocument(vscode.Uri.file(xslt))), 0);
 	});
 
 	test('Schematron 1.5: not ISO Schematron, which SchXslt2 validates with - and its pattern names aren\'t QNames', async () => {
