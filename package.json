@@ -38,7 +38,9 @@
 		"xml catalog",
 		"xspec",
 		"mcp",
-		"mcp server"
+		"mcp server",
+		"ixml",
+		"invisible xml"
 	],
 	"engines": {
 		"vscode": "^1.138.0"
