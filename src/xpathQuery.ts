@@ -495,7 +495,9 @@ export class XPathQuery {
 				item.sortText = '!';
 				return [item];
 			}
-		}, '/'));
+			// no trigger character: '/' triggers suggestions anyway (see XPathDocumentChangeHandler), from every provider -
+			// as one of this provider's own, it would open them with only the location, and the element names never shown
+		}));
 		// the file it runs on is shown with each expression
 		context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => changed.fire()));
 		context.subscriptions.push(vscode.workspace.onDidChangeTextDocument((e) => {
