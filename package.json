@@ -166,7 +166,7 @@
 			{
 				"command": "xslt-xpath.addXPathLocationToQueries",
 				"key": "alt+g",
-				"when": "editorTextFocus && editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/"
+				"when": "editorTextFocus && editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/"
 			},
 			{
 				"command": "xslt-xpath.tabToIndentation",
@@ -719,12 +719,12 @@
 				},
 				{
 					"command": "xslt-xpath.findNodesWithXPath",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/",
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/",
 					"group": "3_xpath@1"
 				},
 				{
 					"command": "xslt-xpath.addXPathLocationToQueries",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/",
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/",
 					"group": "3_xpath@2"
 				}
 			],
@@ -767,7 +767,7 @@
 				},
 				{
 					"command": "xslt-xpath.findNodesWithXPath",
-					"when": "resourceLangId == xml",
+					"when": "resourceLangId =~ /^(xml|dv2-encoded|dv2-decoded)$/",
 					"group": "navigation"
 				},
 				{
@@ -942,7 +942,7 @@
 				},
 				{
 					"command": "xslt-xpath.addXPathLocationToQueries",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/"
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/"
 				},
 				{
 					"command": "xslt-xpath.chooseTopLevelStylesheet",

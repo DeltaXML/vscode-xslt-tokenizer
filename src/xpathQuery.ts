@@ -397,7 +397,7 @@ export class XPathQuery {
 	}
 
 	private static isXMLFile(document: vscode.TextDocument) {
-		return /^(xml|bpmn|dcp|sch)$/.test(document.languageId) && document.uri.scheme !== 'output';
+		return /^(xml|bpmn|dcp|sch|dv2-encoded|dv2-decoded)$/.test(document.languageId) && document.uri.scheme !== 'output';
 	}
 
 	private setTarget(uri: vscode.Uri) {
