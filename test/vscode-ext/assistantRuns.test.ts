@@ -10,6 +10,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { assert } from 'chai';
 import { ProfileConfiguration, TestConfiguration, TraceConfiguration, ValidationConfiguration } from '../../src/mcp/assistantRuns';
+import { McpRoot } from '../../src/mcp/mcpRoot';
+import { XSpecRunner } from '../../src/xspecRunner';
 import { RunConfiguration } from '../../src/mcp/runConfiguration';
 
 suite('MCP tools: how to run XSpec tests and a Schematron validation', function () {
@@ -284,6 +286,40 @@ suite('MCP tools: how to run XSpec tests and a Schematron validation', function 
 		assert.match(result.text, /--log FILE:LINE /);
 		assert.match(result.text, /--when 'FILE:LINE=CONDITION'/);
 		assert.isTrue((await TraceConfiguration.describe(path.join(xspecDemo, 'orders.xml'))).isError);
+	});
+
+	test("a stylesheet's Quick Run task with a Saxon jar of its own: run_configuration names it, and trace and profile run with it - not the setting's", async () => {
+		const stylesheet = path.join(xspecDemo, 'order-report.xsl');
+		const ownJar = path.join(dir, 'own', 'saxon-he-12.4.jar');
+		fs.mkdirSync(path.dirname(ownJar), { recursive: true });
+		fs.writeFileSync(ownJar, '');
+		const project = path.join(dir, 'own-jar-project');
+		fs.mkdirSync(path.join(project, '.vscode'), { recursive: true });
+		const writeTask = (saxonJar: string) => fs.writeFileSync(path.join(project, '.vscode', 'tasks.json'), JSON.stringify({ version: '2.0.0', tasks: [
+			{ type: 'xslt', label: 'Quick Run', saxonJar, xsltFile: stylesheet, xmlSource: path.join(xspecDemo, 'orders.xml'), resultPath: path.join(dir, 'out.xml') }] }));
+		writeTask(ownJar);
+		await McpRoot.run(project, async () => {
+			const settingJar = XSpecRunner.saxonJar()!;
+			const configuration = await RunConfiguration.describe(stylesheet);
+			assert.include(configuration, `Saxon jar: ${settingJar}`);
+			assert.match(configuration, new RegExp(`\\n {2}Saxon jar: ${ownJar.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} - .*the task's own, not the XSLT\\.tasks\\.saxonJar setting`));
+			const command = /Command: (java -cp [^\n]+)/.exec(configuration)![1];
+			assert.include(command, ownJar);
+			assert.notInclude(command, settingJar);
+			// tracing runs with it
+			const trace = await TraceConfiguration.describe(stylesheet);
+			assert.isFalse(trace.isError, trace.text);
+			assert.include(/(java -cp [^\n]+)/.exec(trace.text)![1], ownJar);
+			// profiling would too - but it's Saxon-HE, which has no timing profile
+			const profile = await ProfileConfiguration.describe(stylesheet);
+			assert.isTrue(profile.isError);
+			assert.include(profile.text, `the Saxon jar this stylesheet runs with is Saxon-HE (${ownJar})`);
+			// not there: said where it comes from
+			writeTask(path.join(dir, 'own', 'missing.jar'));
+			const missing = await TraceConfiguration.describe(stylesheet);
+			assert.isTrue(missing.isError);
+			assert.include(missing.text, "the saxonJar of the stylesheet's Quick Run task in .vscode/tasks.json");
+		});
 	});
 
 	test('trace_configuration: its command runs with logpoints - values at each, a condition, and the hits - with a real Saxon jar, in XSLT_TEST_SAXON_JAR', async function () {

@@ -41,12 +41,25 @@ export class McpRoot {
 	}
 
 	// what an assistant is told when it connects, in a window with more than one workspace folder - the paths it can't know
-	public static instructions(): string {
+	// saxon: the user's Saxon jar, as the setting has it when the session starts (see saxonNote)
+	public static instructions(saxon?: string): string {
 		const [root, ...others] = McpRoot.folders();
 		const folders = root ? `This VS Code window has ${others.length + 1} workspace folders: ${root} (where relative paths start) and ${others.join(', ')}. ` +
 			'The tools can check files in all of them: give an absolute path for a file that\'s not in the first. lint_files with no folder checks only ' +
 			'the first - to check every folder, call it for each.\n\n' : '';
-		return folders + McpRoot.workflow;
+		return folders + McpRoot.workflow + (saxon !== undefined ? '\n\n' + saxon : '');
+	}
+
+	// the user's Saxon jar, for an assistant that runs Saxon itself - e.g. XQuery or XSLT over many files, more than
+	// evaluate_xpath does - which otherwise looks for one, e.g. an old Saxon-HE in ~/.m2, as nothing says where the user's is
+	// unless it calls run_configuration. It needs no tasks: it's the XSLT.tasks.saxonJar setting
+	public static saxonNote(jar: string | undefined, edition?: string, version?: string): string {
+		if (!jar) {
+			return 'The XSLT.tasks.saxonJar setting is empty, so there is no Saxon jar to run: if you need one, ask the user rather than look for one.';
+		}
+		return `The user's Saxon jar (the XSLT.tasks.saxonJar setting): ${jar}${edition ? ` - Saxon-${edition}${version ? ' ' + version : ''}` : ''}. ` +
+			'Use it when you run Saxon yourself, e.g. XQuery or XSLT over many files - not another you find - unless a stylesheet\'s task names ' +
+			'another: for a stylesheet, run_configuration gives the exact command, with the jar its task uses and the options the extension adds.';
 	}
 
 	// for every session: the checks to make whenever an XSLT, XSpec or Schematron file is changed - even a small edit, where a

@@ -19,6 +19,7 @@ import { SchConfiguration, XMLConfiguration, XSLTConfiguration } from '../../src
 import { revertAndCloseEditorsIn } from './testEditors';
 import { ImportIndex } from '../../src/importIndex';
 import { McpRoot } from '../../src/mcp/mcpRoot';
+import { XSpecRunner } from '../../src/xspecRunner';
 
 const port = 6799;
 
@@ -164,6 +165,14 @@ suite('MCP server', function () {
 			second.stop();
 			third.stop();
 		}
+	});
+
+	test("instructions: the user's Saxon jar, with its edition and version from its name - or, with none set, to ask rather than look for one", () => {
+		const note = McpRoot.saxonNote('/opt/SaxonPE13-1J/saxon-pe-13.1.jar', 'PE', '13.1');
+		assert.include(note, "The user's Saxon jar (the XSLT.tasks.saxonJar setting): /opt/SaxonPE13-1J/saxon-pe-13.1.jar - Saxon-PE 13.1.");
+		assert.include(note, 'not another you find');
+		assert.include(McpRoot.saxonNote('/opt/saxon.jar'), ': /opt/saxon.jar. Use it');
+		assert.include(McpRoot.saxonNote(undefined), 'ask the user rather than look for one');
 	});
 
 	test('run_configuration: an xsl:package is noted, with the public templates and modes it could be started from', () => {
@@ -364,7 +373,10 @@ suite('MCP server', function () {
 			// after the folders, and alone for one folder: the checks to make on any change, however small
 			assert.include(instructions ?? '', McpRoot.workflow);
 			McpRoot.allowed = () => [dir];
-			assert.strictEqual(await initialize(dir), McpRoot.workflow);
+			// then the user's Saxon jar, as the setting has it now - so an assistant running Saxon itself needn't look for one
+			const jar = XSpecRunner.saxonJar();
+			assert.strictEqual(await initialize(dir), McpRoot.workflow + '\n\n' +
+				McpRoot.saxonNote(jar, jar ? RunConfiguration.saxonEdition(jar) : undefined, jar ? RunConfiguration.saxonVersion(jar) : undefined));
 		} finally {
 			McpRoot.allowed = allowed;
 		}

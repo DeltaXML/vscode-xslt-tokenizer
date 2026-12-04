@@ -14,6 +14,7 @@ import { McpServer, createMcpHandler, loadSkills, toNodeHandler, z } from './sdk
 import { McpRoot } from './mcpRoot';
 import { declarationKindNames, XsltMcpTools, XsltModules } from './xsltMcpTools';
 import { RunConfiguration } from './runConfiguration';
+import { XSpecRunner } from '../xspecRunner';
 import { ProfileConfiguration, TestConfiguration, TraceConfiguration, ValidationConfiguration } from './assistantRuns';
 import { OutputOrigin } from './outputOrigin';
 import { InputRules } from './inputRules';
@@ -253,7 +254,10 @@ export class XsltMcpServer {
 
 	private createServer() {
 		const version: string = vscode.extensions.getExtension('deltaxml.xslt-xpath')?.packageJSON.version ?? '0';
-		const mcp = new McpServer({ name: 'xslt-xpath', version }, { instructions: McpRoot.instructions() });
+		// a server for each request (see above), so the Saxon jar is the setting's when an assistant connects
+		const jar = XSpecRunner.saxonJar();
+		const saxon = McpRoot.saxonNote(jar, jar ? RunConfiguration.saxonEdition(jar) : undefined, jar ? RunConfiguration.saxonVersion(jar) : undefined);
+		const mcp = new McpServer({ name: 'xslt-xpath', version }, { instructions: McpRoot.instructions(saxon) });
 		const tools = this.tools;
 		const filePath = z.string().describe('The file\'s path: absolute, or relative to the project\'s folder (the first workspace folder, unless set up for another)');
 		const minSeverity = z.enum(['error', 'warning', 'info', 'hint']);
@@ -334,7 +338,8 @@ export class XsltMcpServer {
 					'such as file:), no collection(), and doc() and unparsed-text() read only files in the workspace folders. An error is given ' +
 					'with Saxon\'s code and position. Each node found is listed with its line and column in the XML file, so saxon:line-number() ' +
 					'isn\'t needed. The saxon: extension functions (e.g. saxon:parse) need Saxon-PE or Saxon-EE - not Saxon-HE, the free ' +
-					'edition: run_configuration says which edition the user has.',
+					'edition: run_configuration says which edition the user has. For more than one file - e.g. a survey of many XML files, ' +
+					'collection(), or XQuery - run Saxon yourself with the user\'s jar: run_configuration gives its path, with or without tasks.',
 				inputSchema: {
 					xpath: z.string().describe('The XPath expression, e.g. //order[@total > 100]/@id or count(//item)'),
 					path: filePath.describe('The XML file to evaluate it on, as the context item'),

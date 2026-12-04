@@ -151,7 +151,7 @@ export class RunConfiguration {
 	// (e.g. for profiling) added, the classpath, Saxon's main class and its arguments, and the parameters that Quick Run asks for
 	public static async quickRun(stylesheet: string, folder: string | undefined, extra?: Record<string, unknown>): Promise<{
 		lines: string[], xsltFsPath: string,
-		command?: { task: XSLTTask, classPath: string[], mainClass: string, args: string[], missing: string[] }
+		command?: { task: XSLTTask, classPath: string[], mainClass: string, args: string[], missing: string[], saxonJar: string | undefined }
 	}> {
 		const xsltFsPath = path.isAbsolute(stylesheet) || !folder ? path.resolve(stylesheet) : path.resolve(folder, stylesheet);
 		if (!/\.xslt?$/i.test(xsltFsPath)) {
@@ -170,6 +170,11 @@ export class RunConfiguration {
 		const contextFile = context.uri?.fsPath;
 		const task = (persisted ?? SaxonTaskProvider.createQuickRunTaskDefinition('xslt', 'Quick Run', xsltFsPath, context.isNone ? undefined : contextFile ?? '')) as XSLTTask;
 		lines.push(persisted ? `  Quick Run task: '${persisted.label}' in .vscode/tasks.json` : '  Quick Run task: none yet in .vscode/tasks.json - this is the one Quick Run would create');
+		// a task may name a Saxon jar of its own, which its command uses - not the setting's, given above
+		const ownJar = RunConfiguration.taskSaxonJar(task, folder);
+		if (ownJar) {
+			lines.push(`  Saxon jar: ${await RunConfiguration.jarDescription(ownJar)} - the task's own, not the XSLT.tasks.saxonJar setting: use it for this stylesheet`);
+		}
 		// a source given for this command (e.g. trace_configuration's source) - not the task's
 		const givenSource = typeof extra?.xmlSource === 'string' ? extra.xmlSource : undefined;
 		lines.push(`  XML source: ${givenSource ? `${givenSource} - the one given, for this command` : task.xmlSource ? RunConfiguration.resolved(task.xmlSource, folder) : task.initialTemplate !== undefined ? 'none - it starts from its initial template (-it)' : 'none chosen yet - Quick Run asks for one'}`);
@@ -212,7 +217,30 @@ export class RunConfiguration {
 		if (task.resultPath && unresolved(task.resultPath)) {
 			lines.push('  The result file is chosen when Quick Run runs - add -o:path to the command to write one');
 		}
-		return { lines, xsltFsPath, command: { task, classPath: resolvedClassPath, mainClass, args, missing } };
+		return { lines, xsltFsPath, command: { task, classPath: resolvedClassPath, mainClass, args, missing, saxonJar: ownJar ?? XSpecRunner.saxonJar() } };
+	}
+
+	// the Saxon jar a task names, when it isn't the XSLT.tasks.saxonJar setting - resolved as the task's command has it
+	public static taskSaxonJar(task: { saxonJar?: unknown }, folder: string | undefined): string | undefined {
+		if (typeof task.saxonJar !== 'string' || task.saxonJar === '${config:XSLT.tasks.saxonJar}') {
+			return undefined;
+		}
+		const jar = unquotedPath(task.saxonJar)?.trim();
+		return jar ? RunConfiguration.resolved(jar, folder) : undefined;
+	}
+
+	// a jar with its edition and version - as Saxon reports them, else from its name - or that it isn't there
+	private static async jarDescription(jar: string): Promise<string> {
+		if (!fs.existsSync(jar)) {
+			return `${jar} (NOT FOUND)`;
+		}
+		const report = await RunConfiguration.saxonReport(jar);
+		if (report.product) {
+			return `${jar} - ${report.product}`;
+		}
+		const edition = RunConfiguration.saxonEdition(jar);
+		const version = RunConfiguration.saxonVersion(jar);
+		return `${jar}${edition ? ` - Saxon-${edition}${version ? ' ' + version : ''}, from its name` : ''}`;
 	}
 
 	// a path from tasks.json or a setting: ${workspaceFolder} replaced, and relative to the workspace folder
