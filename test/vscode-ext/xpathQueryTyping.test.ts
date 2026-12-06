@@ -87,4 +87,45 @@ suite('Find Nodes: typing indented expressions', () => {
 		await apply(other, provider.provideDocumentFormattingEdits(other, spaces, token()));
 		assert.deepEqual(other.getText().split('\n'), ['//order[', '  @id = 1', ']']);
 	});
+
+	test('brackets, maps, arrays, if, for, let, some and inline functions: indented as at the start of the file, from the chain\'s indentation - typed or formatted', async () => {
+		const cases: string[][] = [
+			['map {', "'a': 1,", "'b': (", '2,', '3', ')', '}'],
+			['if (@a)', 'then (', 'item', ')', 'else if (@b)', 'then 2', 'else 3'],
+			['for $i in item', 'return $i/@qty'],
+			['let $x := (', 'item,', 'note', ')', 'return count($x)'],
+			['item ! (', 'if (@qty > 1)', 'then .', 'else ()', ')'],
+			['array {', 'item ! map {', "'q': @qty", '}', '}'],
+			['function($a) {', '$a + 1', '}(2)'],
+			['some $i in item', 'satisfies $i/@qty > 1'],
+			['(', 'item,', 'note', ')[1]'],
+		];
+		const indentOf = (l: string) => /^\s*/.exec(l)![0];
+		for (const lines of cases) {
+			// formatted at the start of the file, and indented under //order
+			const alone = await openQueries(lines);
+			await apply(alone, provider.provideDocumentFormattingEdits(alone, spaces, token()));
+			const formatted = alone.getText().split('\n');
+			const chained = await openQueries(['//order', '', ...lines.map((l, i) => i === 0 ? '    ' + l : l)]);
+			await apply(chained, provider.provideDocumentFormattingEdits(chained, spaces, token()));
+			const formattedChained = chained.getText().split('\n').slice(2);
+			// typed line by line under //order: Enter after each, the new line as VS Code indents it (the line before's)
+			const typing = await openQueries(['//order', '', '    ' + lines[0]]);
+			for (const text of lines.slice(1)) {
+				const last = typing.lineCount - 1;
+				const autoIndent = indentOf(typing.lineAt(last).text);
+				await apply(typing, [vscode.TextEdit.insert(typing.lineAt(last).range.end, '\n' + autoIndent)]);
+				await apply(typing, provider.provideOnTypeFormattingEdits(typing, new vscode.Position(last + 1, autoIndent.length), '\n', spaces, token()));
+				await apply(typing, [vscode.TextEdit.insert(typing.lineAt(last + 1).range.end, text)]);
+			}
+			// and Enter after the last line
+			const last = typing.lineCount - 1;
+			await apply(typing, [vscode.TextEdit.insert(typing.lineAt(last).range.end, '\n')]);
+			await apply(typing, provider.provideOnTypeFormattingEdits(typing, new vscode.Position(last + 1, 0), '\n', spaces, token()));
+			const typed = typing.getText().split('\n').slice(2, -1);
+			const shifted = formatted.map((l) => '    ' + l);
+			assert.deepEqual(formattedChained, shifted, `formatted: ${lines[0]}`);
+			assert.deepEqual(typed, shifted, `typed: ${lines[0]}`);
+		}
+	});
 });
