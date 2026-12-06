@@ -10,6 +10,7 @@
 import * as path from 'path';
 
 export type XPathVersionNumber = '3.1' | '4.0';
+export type XPathQueryMode = 'xpath' | 'pattern';
 
 // The XPath version of an XPath document (.xpath): 4.0 - except for 'Find Nodes with XPath's query file, which has the
 // version chosen for it in the status bar (3.1, as in XSLT 3.0, or 4.0), as Saxon evaluates its expressions. The
@@ -24,6 +25,18 @@ export class XPathVersion {
 
 	public static getQueryFileVersion(): XPathVersionNumber {
 		return XPathVersion.queryFileVersion;
+	}
+
+	// what the query file's expressions are: XPath expressions, or XSLT match patterns (of XSLT 3.0 with XPath 3.1, XSLT
+	// 4.0 with 4.0) - chosen with the version in the status bar
+	private static queryFileMode: XPathQueryMode = 'xpath';
+
+	public static setQueryFileMode(mode: XPathQueryMode) {
+		XPathVersion.queryFileMode = mode;
+	}
+
+	public static getQueryFileMode(): XPathQueryMode {
+		return XPathVersion.queryFileMode;
 	}
 
 	public static isQueryFile(document: { languageId: string; uri: { fsPath: string } }) {

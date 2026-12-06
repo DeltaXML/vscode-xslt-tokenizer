@@ -43,6 +43,8 @@ import net.sf.saxon.s9api.XdmValue;
  * Evaluates an XPath expression on an XML document, for the extension's 'Find Nodes with XPath' - run as a main class
  * of its own, with the user's Saxon jar: the request is JSON on stdin - {xpath, xml (the document's text, which may not
  * be saved), systemId, namespaces: {prefix: uri}} - and the result JSON on stdout: {count, items: [...]} or {error}.
+ * With pattern: true, the expression is an XSLT match pattern, and the result the nodes it matches. With context: [{xpath,
+ * namespaces}...], it's the last of a chain: run on the results of those, in turn (see step).
  *
  * The expression's namespace prefixes are those in scope on the document element, and any given (e.g. from a 'declare
  * namespace' in the query file); an unprefixed element name is in the document element's default namespace - not
@@ -258,54 +260,25 @@ final class XPathQuery {
             allowedRoots = canonicalRoots(Json.array(request, "roots"));
         }
         XdmNode document = builder.build(new StreamSource(new StringReader(Json.string(request, "xml")), systemId));
-
-        XPathCompiler compiler = processor.newXPathCompiler();
-        try {
-            compiler.setLanguageVersion(xpath40 ? "4.0" : "3.1");
-        } catch (RuntimeException e) {
-            compiler.setLanguageVersion("3.1");
-        }
-        if (systemId != null) {
+        // an XSLT match pattern, not an XPath expression: the nodes it matches
+        boolean pattern = Json.bool(request, "pattern");
+        // a chain: the expressions this one runs on the results of, outermost first, each with its own namespaces - an
+        // error in one of them says which (step, from 0)
+        XdmValue input = document;
+        List<Object> context = Json.array(request, "context");
+        int steps = context == null ? 0 : context.size();
+        for (int i = 0; i < steps; i++) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> step = (Map<String, Object>) context.get(i);
             try {
-                compiler.setBaseURI(new java.net.URI(systemId));
-            } catch (java.net.URISyntaxException e) {
-                // no base URI
+                input = step(session, newCompiler(session, request, document, Json.object(step, "namespaces")), Json.string(step, "xpath"),
+                        input, i == 0, pattern, document);
+            } catch (SaxonApiException e) {
+                return withVersion(Json.obj().with("error", error(e).with("step", (long) i)), session);
             }
         }
-        if (sandbox) {
-            // the prefixes XPath 3.1 predeclares that Saxon's API doesn't - a stylesheet has to declare them
-            compiler.declareNamespace("map", "http://www.w3.org/2005/xpath-functions/map");
-            compiler.declareNamespace("array", "http://www.w3.org/2005/xpath-functions/array");
-            compiler.declareNamespace("math", "http://www.w3.org/2005/xpath-functions/math");
-            compiler.declareNamespace("err", "http://www.w3.org/2005/xqt-errors");
-        }
-        XdmNode root = documentElement(document);
-        String documentDefault = null;
-        if (root != null) {
-            for (NamespaceBinding binding : root.getUnderlyingNode().getAllNamespaces()) {
-                if (sandbox && binding.getPrefix().isEmpty()) {
-                    // not bound: in a stylesheet, unprefixed element names are in no namespace, unless it sets
-                    // xpath-default-namespace - which the request gives
-                    documentDefault = binding.getNamespaceUri().toString();
-                    continue;
-                }
-                // the default namespace, for unprefixed element names, as the prefix ""
-                compiler.declareNamespace(binding.getPrefix(), binding.getNamespaceUri().toString());
-            }
-        }
-        String defaultElementNamespace = Json.string(request, "xpathDefaultNamespace");
-        if (sandbox && defaultElementNamespace != null) {
-            compiler.declareNamespace("", defaultElementNamespace);
-        }
-        Map<String, Object> namespaces = Json.object(request, "namespaces");
-        if (namespaces != null) {
-            for (Map.Entry<String, Object> entry : namespaces.entrySet()) {
-                compiler.declareNamespace(entry.getKey(), String.valueOf(entry.getValue()));
-            }
-        }
-        XPathSelector selector = compiler.compile(Json.string(request, "xpath")).load();
-        selector.setContextItem(document);
-        XdmValue value = selector.evaluate();
+        XdmValue value = step(session, newCompiler(session, request, document, Json.object(request, "namespaces")), Json.string(request, "xpath"),
+                input, steps == 0, pattern, document);
 
         List<Object> items = new ArrayList<Object>();
         int n = 0;
@@ -324,11 +297,145 @@ final class XPathQuery {
         if (text != null) {
             result.with("text", text);
         }
+        String documentDefault = documentDefault(document);
+        String defaultElementNamespace = Json.string(request, "xpathDefaultNamespace");
         if (sandbox && value.size() == 0 && documentDefault != null && !documentDefault.isEmpty() && defaultElementNamespace == null) {
             result.with("hint", "The document's default namespace is " + documentDefault + ", which unprefixed element names don't match, as in a "
                     + "stylesheet - unless it sets xpath-default-namespace (the xpathDefaultNamespace argument) or the expression uses a prefix or Q{" + documentDefault + "}name");
         }
         return result;
+    }
+
+    // one expression of a chain, on the results of the one before it - or, first, on the document. An XPath expression:
+    // each item is its context item in turn, and the results are put together - nodes as '/' does, in document order
+    // without duplicates. An XSLT match pattern: the nodes it matches in the document - or, in a chain, among the nodes
+    // before it and all that's within them - in document order
+    private static XdmValue step(Session session, XPathCompiler compiler, String expression, XdmValue input, boolean onDocument, boolean pattern,
+            XdmNode document) throws SaxonApiException {
+        if (pattern) {
+            XPathSelector matcher = compiler.compilePattern(expression).load();
+            java.util.Set<XdmNode> candidates = new java.util.LinkedHashSet<XdmNode>();
+            for (XdmItem item : input) {
+                if (item.isNode()) {
+                    addCandidates((XdmNode) item, candidates);
+                }
+            }
+            List<XdmItem> matched = new ArrayList<XdmItem>();
+            for (XdmNode node : candidates) {
+                matcher.setContextItem(node);
+                if (matcher.effectiveBooleanValue()) {
+                    matched.add(node);
+                }
+            }
+            return onDocument ? new XdmValue(matched) : inDocumentOrder(session, matched);
+        }
+        XPathSelector selector = compiler.compile(expression).load();
+        if (onDocument) {
+            selector.setContextItem(document);
+            return selector.evaluate();
+        }
+        List<XdmItem> results = new ArrayList<XdmItem>();
+        boolean allNodes = true;
+        for (XdmItem item : input) {
+            selector.setContextItem(item);
+            for (XdmItem result : selector.evaluate()) {
+                results.add(result);
+                allNodes = allNodes && result.isNode();
+            }
+        }
+        return allNodes ? inDocumentOrder(session, results) : new XdmValue(results);
+    }
+
+    // the nodes a pattern is tried on: a node and every node within it - attributes included - in document order
+    private static void addCandidates(XdmNode node, java.util.Set<XdmNode> candidates) {
+        if (node.getNodeKind() == XdmNodeKind.ATTRIBUTE || node.getNodeKind() == XdmNodeKind.NAMESPACE) {
+            candidates.add(node);
+            return;
+        }
+        for (XdmSequenceIterator<XdmNode> it = node.axisIterator(Axis.DESCENDANT_OR_SELF); it.hasNext(); ) {
+            XdmNode n = it.next();
+            candidates.add(n);
+            if (n.getNodeKind() == XdmNodeKind.ELEMENT) {
+                for (XdmSequenceIterator<XdmNode> attributes = n.axisIterator(Axis.ATTRIBUTE); attributes.hasNext(); ) {
+                    candidates.add(attributes.next());
+                }
+            }
+        }
+    }
+
+    // nodes in document order, each once - as '/' gives them
+    private static XdmValue inDocumentOrder(Session session, List<XdmItem> nodes) throws SaxonApiException {
+        if (nodes.size() < 2) {
+            return new XdmValue(nodes);
+        }
+        XPathCompiler compiler = session.processor.newXPathCompiler();
+        net.sf.saxon.s9api.QName name = new net.sf.saxon.s9api.QName("nodes");
+        compiler.declareVariable(name);
+        XPathSelector selector = compiler.compile("$nodes/.").load();
+        selector.setVariable(name, new XdmValue(nodes));
+        return selector.evaluate();
+    }
+
+    // the default namespace on the document element, if it has one
+    private static String documentDefault(XdmNode document) {
+        XdmNode root = documentElement(document);
+        if (root != null) {
+            for (NamespaceBinding binding : root.getUnderlyingNode().getAllNamespaces()) {
+                if (binding.getPrefix().isEmpty()) {
+                    return binding.getNamespaceUri().toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    // a compiler for an expression of the request: its XPath version and base URI, the document element's namespaces -
+    // its default namespace for unprefixed names, unless it's an assistant's expression - and those given
+    private static XPathCompiler newCompiler(Session session, Map<String, Object> request, XdmNode document, Map<String, Object> namespaces) {
+        boolean sandbox = Json.bool(request, "sandbox");
+        String systemId = Json.string(request, "systemId");
+        XPathCompiler compiler = session.processor.newXPathCompiler();
+        try {
+            compiler.setLanguageVersion(session.xpath40 ? "4.0" : "3.1");
+        } catch (RuntimeException e) {
+            compiler.setLanguageVersion("3.1");
+        }
+        if (systemId != null) {
+            try {
+                compiler.setBaseURI(new java.net.URI(systemId));
+            } catch (java.net.URISyntaxException e) {
+                // no base URI
+            }
+        }
+        if (sandbox) {
+            // the prefixes XPath 3.1 predeclares that Saxon's API doesn't - a stylesheet has to declare them
+            compiler.declareNamespace("map", "http://www.w3.org/2005/xpath-functions/map");
+            compiler.declareNamespace("array", "http://www.w3.org/2005/xpath-functions/array");
+            compiler.declareNamespace("math", "http://www.w3.org/2005/xpath-functions/math");
+            compiler.declareNamespace("err", "http://www.w3.org/2005/xqt-errors");
+        }
+        XdmNode root = documentElement(document);
+        if (root != null) {
+            for (NamespaceBinding binding : root.getUnderlyingNode().getAllNamespaces()) {
+                if (sandbox && binding.getPrefix().isEmpty()) {
+                    // not bound: in a stylesheet, unprefixed element names are in no namespace, unless it sets
+                    // xpath-default-namespace - which the request gives
+                    continue;
+                }
+                // the default namespace, for unprefixed element names, as the prefix ""
+                compiler.declareNamespace(binding.getPrefix(), binding.getNamespaceUri().toString());
+            }
+        }
+        String defaultElementNamespace = Json.string(request, "xpathDefaultNamespace");
+        if (sandbox && defaultElementNamespace != null) {
+            compiler.declareNamespace("", defaultElementNamespace);
+        }
+        if (namespaces != null) {
+            for (Map.Entry<String, Object> entry : namespaces.entrySet()) {
+                compiler.declareNamespace(entry.getKey(), String.valueOf(entry.getValue()));
+            }
+        }
+        return compiler;
     }
 
     // the result - its first items, if there are many - as xdm:debug() writes it, without color: a node as its path

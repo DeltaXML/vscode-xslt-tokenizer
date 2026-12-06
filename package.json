@@ -303,6 +303,11 @@
 				"category": "XML"
 			},
 			{
+				"command": "xslt-xpath.chooseXPathQueryMode",
+				"title": "Choose Query Kind (XPath 3.1 / 4.0, XSLT Patterns)",
+				"category": "XML"
+			},
+			{
 				"command": "xslt-xpath.selectCurrentElement",
 				"title": "Select current element",
 				"category": "XML"
@@ -938,6 +943,10 @@
 				},
 				{
 					"command": "xslt-xpath.toggleXPathQueryVersion",
+					"when": "editorLangId == xpath && resourceFilename == queries.xpath"
+				},
+				{
+					"command": "xslt-xpath.chooseXPathQueryMode",
 					"when": "editorLangId == xpath && resourceFilename == queries.xpath"
 				},
 				{

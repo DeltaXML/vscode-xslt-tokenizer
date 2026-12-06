@@ -716,6 +716,8 @@ export class XsltTokenDiagnostics {
 		XsltTokenDiagnostics.xspecXPath40 = docType === DocumentTypes.XSPEC && XsltTokenDiagnostics.isXSpecXPath40(document.getText());
 		XsltTokenDiagnostics.schXPath40 = docType === DocumentTypes.SCH && XsltTokenDiagnostics.schQueryBinding(document.getText()) === 'xslt4';
 		XsltTokenDiagnostics.xpath31 = docType === DocumentTypes.XPath && !XPathVersion.isXPath40(document);
+		// 'Find Nodes' query file with XSLT patterns chosen: each expression is checked as a pattern, as an XSLT match is
+		const isQueryPattern = docType === DocumentTypes.XPath && XPathVersion.isQueryFile(document) && XPathVersion.getQueryFileMode() === 'pattern';
 
 		if (languageConfig.isVersion4) {
 			schemaQuery = new SchemaQuery(XSLTConfiguration.schemaData4);
@@ -2776,7 +2778,7 @@ export class XsltTokenDiagnostics {
 							// an entry without ':' must be a map, to merge - so one that's only a string or number literal is a
 							// type error (XPTY0004 in Saxon), e.g. a ',' typed for ':' in map { 'a', 'one' }. Not in a pattern,
 							// where it's an XSLT 4.0 type pattern's record test, e.g. match="{'id', 'name'}"
-							const inPattern = !!XsltTokenDiagnostics.patternAttributes.get(tagElementName)?.includes(currentAttName);
+							const inPattern = isQueryPattern || !!XsltTokenDiagnostics.patternAttributes.get(tagElementName)?.includes(currentAttName);
 							if (entryEnded && !isXPathError && !inPattern && !latestStackItem.followsError && prevToken && !prevToken.error &&
 								(prevToken.tokenType === TokenLevelState.string || prevToken.tokenType === TokenLevelState.number)) {
 								let prevIndex = index - 1;
@@ -3747,6 +3749,10 @@ export class XsltTokenDiagnostics {
 			XsltTokenDiagnostics.checkPatternOperators(document, allTokens, problemTokens);
 			XsltTokenDiagnostics.checkDocumentationNotes(document, itemTypeDeclarations, problemTokens);
 			XsltTokenDiagnostics.checkNoteReferences(document, globalInstructionData.concat(importedInstructionData), problemTokens);
+		}
+		if (isQueryPattern) {
+			// the query file's tokens are those of one expression (see XPathSemanticTokensProvider.expressionTokens)
+			XsltTokenDiagnostics.checkPatternTokens(allTokens.filter((t) => t.tokenType !== TokenLevelState.comment), problemTokens);
 		}
 		if (docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) {
 			XsltTokenDiagnostics.checkApplyTemplatesModes(document, problemTokens);
@@ -6916,9 +6922,6 @@ export class XsltTokenDiagnostics {
 		// the tokens' document offsets, in document order - for a binary search for the first token of each pattern
 		const offsets = xpathTokens.map((t) => document.offsetAt(new vscode.Position(t.line, t.startCharacter)));
 		ranges.forEach(([start, end]) => {
-			// for each open bracket, whether 'or' and ',' are allowed within it
-			const allowed: boolean[] = [];
-			let previous: BaseToken | undefined;
 			let low = 0;
 			let high = offsets.length;
 			while (low < high) {
@@ -6933,21 +6936,30 @@ export class XsltTokenDiagnostics {
 			for (let i = low; i < offsets.length && offsets[i] < end; i++) {
 				patternTokens.push(xpathTokens[i]);
 			}
-			patternTokens.forEach((t) => {
-				const isOpen = t.charType === CharLevelState.lB || t.charType === CharLevelState.lPr || t.charType === CharLevelState.lBr;
-				const isClose = t.charType === CharLevelState.rB || t.charType === CharLevelState.rPr || t.charType === CharLevelState.rBr;
-				if (isOpen) {
-					const isCallOrType = t.charType !== CharLevelState.lB || (!!previous && (previous.tokenType === TokenLevelState.function ||
-						previous.tokenType === TokenLevelState.nodeType || previous.tokenType === TokenLevelState.simpleType));
-					allowed.push(isCallOrType);
-				} else if (isClose) {
-					allowed.pop();
-				} else if (!t.error && !allowed.includes(true) && ((t.tokenType === TokenLevelState.operator && XsltTokenDiagnostics.patternOperators.includes(t.value)) ||
-					(t.charType === CharLevelState.sep && t.value === ','))) {
-					problemTokens.push({ ...t, error: ErrorType.PatternOperator });
-				}
-				previous = t;
-			});
+			XsltTokenDiagnostics.checkPatternTokens(patternTokens, problemTokens);
+		});
+	}
+
+	// a pattern's tokens, without comments: 'or', 'and', 'eq' and ',' outside a predicate, a function call's arguments or
+	// a type's parentheses (see checkPatternOperators)
+	private static checkPatternTokens(patternTokens: BaseToken[], problemTokens: BaseToken[]) {
+		// for each open bracket, whether 'or' and ',' are allowed within it
+		const allowed: boolean[] = [];
+		let previous: BaseToken | undefined;
+		patternTokens.forEach((t) => {
+			const isOpen = t.charType === CharLevelState.lB || t.charType === CharLevelState.lPr || t.charType === CharLevelState.lBr;
+			const isClose = t.charType === CharLevelState.rB || t.charType === CharLevelState.rPr || t.charType === CharLevelState.rBr;
+			if (isOpen) {
+				const isCallOrType = t.charType !== CharLevelState.lB || (!!previous && (previous.tokenType === TokenLevelState.function ||
+					previous.tokenType === TokenLevelState.nodeType || previous.tokenType === TokenLevelState.simpleType));
+				allowed.push(isCallOrType);
+			} else if (isClose) {
+				allowed.pop();
+			} else if (!t.error && !allowed.includes(true) && ((t.tokenType === TokenLevelState.operator && XsltTokenDiagnostics.patternOperators.includes(t.value)) ||
+				(t.charType === CharLevelState.sep && t.value === ','))) {
+				problemTokens.push({ ...t, error: ErrorType.PatternOperator });
+			}
+			previous = t;
 		});
 	}
 

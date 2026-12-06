@@ -14,7 +14,7 @@ import { XsltDebug } from './xsltDebug';
 import { unquotedPath } from './settingPaths';
 import { XPathQueryResults, XPathQueryFound } from './xpathQueryResults';
 import { XPathQueryServer } from './xpathQueryServer';
-import { XPathVersion, XPathVersionNumber } from './xpathVersion';
+import { XPathVersion, XPathVersionNumber, XPathQueryMode } from './xpathVersion';
 import { SaxonTaskProvider } from './saxonTaskProvider';
 import { SaxonLib } from './saxonLib';
 
@@ -57,7 +57,14 @@ export interface XPathQueryResult {
 	xpathVersion?: XPathVersionNumber;
 	// for an assistant's query only: why nothing was found may be the document's default namespace
 	hint?: string;
-	error?: { message: string; code?: string; line?: number; column?: number };
+	// step: for an error in an expression a chained one runs on, which of them - from 0, the outermost
+	error?: { message: string; code?: string; line?: number; column?: number; step?: number };
+}
+
+// an expression of the query file: its text, and its first line
+export interface QueryExpression {
+	text: string;
+	startLine: number;
 }
 
 // 'Find Nodes with XPath': XPath expressions are written in a query file - an .xpath file, so with the editor's
@@ -78,9 +85,49 @@ export class XPathQuery {
 	}
 
 	// the ▶ Run hover: with the shortcut for this OS only
-	public static runTooltip(platform = process.platform) {
+	public static runTooltip(platform = process.platform, chained = false) {
 		const shortcut = platform === 'darwin' ? 'Cmd+Enter' : 'Ctrl+Enter';
-		return `Run the expression below on the XML file last in an editor\n\n${shortcut} runs the expression at the cursor - separate expressions with a blank line`;
+		const what = XPathVersion.getQueryFileMode() === 'pattern' ? 'pattern' : 'expression';
+		const on = chained ? (what === 'pattern' ? 'Find what the pattern below matches within the results of the one it\'s indented under' :
+			'Run the expression below on each result of the one it\'s indented under') : `Run the ${what} below on the XML file last in an editor`;
+		return `${on}\n\n${shortcut} runs the ${what} at the cursor - separate them with a blank line, and indent one under another to run it on that one's results`;
+	}
+
+	// an expression's indent: its first line's leading whitespace, a tab as 4 spaces
+	private static indentOf(line: string) {
+		return /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length;
+	}
+
+	// the chain the expression at a line is the last of: indented under another expression - one before it, indented
+	// less - it runs on that one's results, and so on, outermost first. Just the expression, if it isn't indented under one
+	public static chainAt(text: string, line: number): QueryExpression[] | undefined {
+		const expression = XPathQuery.expressionAt(text, line);
+		if (!expression) {
+			return undefined;
+		}
+		const lines = text.split(/\r?\n/);
+		const starts = XPathQuery.expressionStarts(text);
+		const chain = [expression];
+		let indent = XPathQuery.indentOf(lines[expression.startLine]);
+		for (let i = starts.indexOf(expression.startLine) - 1; i >= 0 && indent > 0; i--) {
+			const own = XPathQuery.indentOf(lines[starts[i]]);
+			if (own < indent) {
+				chain.unshift(XPathQuery.expressionAt(text, starts[i])!);
+				indent = own;
+			}
+		}
+		return chain;
+	}
+
+	// the key a result is kept by: the chain's expressions, so a chained one's result goes when one before it changes
+	private static chainKey(chain: QueryExpression[]) {
+		return chain.map((e) => e.text).join('\n\u0000');
+	}
+
+	// the expression a chained one runs on the results of, on one line and cut short - for its ▶ Run
+	public static runsOn(text: string, line: number, maxLength = 30): string | undefined {
+		const chain = XPathQuery.chainAt(text, line);
+		return chain && chain.length > 1 ? XPathQuery.cutShort(XPathQuery.withoutComments(chain[chain.length - 2].text).trim(), maxLength) : undefined;
 	}
 
 
@@ -358,6 +405,8 @@ export class XPathQuery {
 	// the XPath version of the query file's expressions, as Saxon evaluates them and the linter, completion etc. check
 	// them (see XPathVersion): chosen with the status bar item - kept for the workspace
 	private static readonly versionKey = 'xpathQuery.xpathVersion';
+	// XPath expressions, or XSLT match patterns - chosen with the version
+	private static readonly modeKey = 'xpathQuery.mode';
 	private static versionChanged = new vscode.EventEmitter<void>();
 	public static readonly onDidChangeVersion = XPathQuery.versionChanged.event;
 	private versionItem = vscode.window.createStatusBarItem('xslt-xpath.xpathQueryVersion', vscode.StatusBarAlignment.Right, 100.09);
@@ -368,12 +417,42 @@ export class XPathQuery {
 		return SaxonTaskProvider.isSaxonHE(vscode.workspace.getConfiguration('XSLT.tasks').get<string>('saxonJar'));
 	}
 
-	private setVersion(version: XPathVersionNumber) {
+	private setVersion(version: XPathVersionNumber, mode = XPathVersion.getQueryFileMode()) {
 		XPathVersion.setQueryFileVersion(version);
+		XPathVersion.setQueryFileMode(mode);
 		this.context.workspaceState.update(XPathQuery.versionKey, version);
+		this.context.workspaceState.update(XPathQuery.modeKey, mode);
 		this.versionUsed = undefined;
 		this.updateVersionItem();
 		XPathQuery.versionChanged.fire();
+		this.changed.fire();
+	}
+
+	// e.g. 'XPath 4.0', or 'XSLT 3.0 Patterns'
+	public static modeName(version: XPathVersionNumber, mode: XPathQueryMode) {
+		return mode === 'pattern' ? `XSLT ${version === '4.0' ? '4.0' : '3.0'} Patterns` : `XPath ${version}`;
+	}
+
+	// XPath 3.1 or 4.0 expressions, or XSLT 3.0 or 4.0 match patterns: from a pick, or as given
+	private async chooseMode(version?: XPathVersionNumber, mode?: XPathQueryMode) {
+		if (!version) {
+			const current = XPathQuery.modeName(XPathVersion.getQueryFileVersion(), XPathVersion.getQueryFileMode());
+			const choices: { version: XPathVersionNumber; mode: XPathQueryMode; detail: string }[] = [
+				{ version: '3.1', mode: 'xpath', detail: 'Expressions, as in XSLT 3.0' },
+				{ version: '4.0', mode: 'xpath', detail: 'Expressions - needs Saxon-PE or Saxon-EE' },
+				{ version: '3.1', mode: 'pattern', detail: 'Match patterns, as in xsl:template match - the nodes each matches' },
+				{ version: '4.0', mode: 'pattern', detail: 'Match patterns, as in xsl:template match - needs Saxon-PE or Saxon-EE' }];
+			const picked = await vscode.window.showQuickPick(choices.map((c) => {
+				const label = XPathQuery.modeName(c.version, c.mode);
+				return { label, description: label === current ? 'current' : undefined, detail: c.detail, choice: c };
+			}), { title: 'Find Nodes: what the queries are' });
+			if (!picked) {
+				return;
+			}
+			version = picked.choice.version;
+			mode = picked.choice.mode;
+		}
+		this.setVersion(version, mode ?? XPathVersion.getQueryFileMode());
 	}
 
 	// 'XPath 4.0' or 'XPath 3.1' beside the language, while the query file is in the editor - with a warning for 4.0
@@ -385,14 +464,16 @@ export class XPathQuery {
 			return;
 		}
 		const version = XPathVersion.getQueryFileVersion();
+		const mode = XPathVersion.getQueryFileMode();
 		const notSupported = version === '4.0' && (this.versionUsed === '3.1' || XPathQuery.saxonJarIsHE());
-		const other = version === '4.0' ? '3.1' : '4.0';
-		this.versionItem.text = `${notSupported ? '$(warning) ' : ''}XPath ${version}`;
+		const name = XPathQuery.modeName(version, mode);
+		this.versionItem.text = `${notSupported ? '$(warning) ' : ''}${name}`;
 		this.versionItem.tooltip = new vscode.MarkdownString((notSupported ?
-			'**XPath 4.0 needs Saxon-PE or Saxon-EE** - Saxon-HE evaluates XPath 3.1, so 4.0 syntax is a syntax error.\n\n' : '') +
-			`Find Nodes with XPath: expressions are XPath ${version}${version === '3.1' ? ' (as in XSLT 3.0)' : ''} - checked, completed and evaluated as that.\n\n` +
-			`Click to change to XPath ${other}${other === '3.1' ? ' (as in XSLT 3.0)' : ''}.`);
-		this.versionItem.command = { title: `Change to XPath ${other}`, command: 'xslt-xpath.toggleXPathQueryVersion' };
+			`**${mode === 'pattern' ? 'XSLT 4.0 patterns need' : 'XPath 4.0 needs'} Saxon-PE or Saxon-EE** - Saxon-HE evaluates XPath 3.1, so 4.0 syntax is a syntax error.\n\n` : '') +
+			(mode === 'pattern' ? `Find Nodes: queries are XSLT match patterns (XPath ${version}), as in xsl:template match - each finds the nodes it matches.\n\n` :
+				`Find Nodes with XPath: expressions are XPath ${version}${version === '3.1' ? ' (as in XSLT 3.0)' : ''} - checked, completed and evaluated as that.\n\n`) +
+			'Click to change the version, or between XPath expressions and XSLT patterns.');
+		this.versionItem.command = { title: 'Change What Queries Are', command: 'xslt-xpath.chooseXPathQueryMode' };
 		this.versionItem.show();
 	}
 
@@ -414,9 +495,12 @@ export class XPathQuery {
 		const savedVersion = context.workspaceState.get<XPathVersionNumber>(XPathQuery.versionKey);
 		// without a choice: 4.0 - or 3.1, for Saxon-HE, which can't evaluate 4.0
 		XPathVersion.setQueryFileVersion(savedVersion ?? (XPathQuery.saxonJarIsHE() ? '3.1' : '4.0'));
+		XPathVersion.setQueryFileMode(context.workspaceState.get<XPathQueryMode>(XPathQuery.modeKey) ?? 'xpath');
 		context.subscriptions.push(this.versionItem, XPathQuery.versionChanged);
 		context.subscriptions.push(vscode.commands.registerCommand('xslt-xpath.toggleXPathQueryVersion', () =>
 			this.setVersion(XPathVersion.getQueryFileVersion() === '4.0' ? '3.1' : '4.0')));
+		context.subscriptions.push(vscode.commands.registerCommand('xslt-xpath.chooseXPathQueryMode', (version?: XPathVersionNumber, mode?: XPathQueryMode) =>
+			this.chooseMode(version, mode)));
 		context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => this.updateVersionItem()));
 		context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
 			if (e.affectsConfiguration('XSLT.tasks.saxonJar')) {
@@ -442,10 +526,13 @@ export class XPathQuery {
 		// of its own - or, with no blank line before it, e.g. on the first line, as a CodeLens above it, or with CodeLens
 		// turned off (editor.codeLens), as an inlay hint before it
 		const selector = { language: 'xpath', pattern: '**/' + XPathQuery.fileName };
-		const runTitle = () => {
+		// '▶ Run on orders.xml' - or, for an expression indented under another, '▶ Run on results of //order'
+		const runTitle = (document: vscode.TextDocument, line: number) => {
 			const target = XPathQuery.target;
-			return target ? `▶ Run on ${path.basename(target.fsPath)}` : '▶ Run - first open an XML file';
+			const on = XPathQuery.runsOn(document.getText(), line);
+			return !target ? '▶ Run - first open an XML file' : on ? `▶ Run on results of ${on}` : `▶ Run on ${path.basename(target.fsPath)}`;
 		};
+		const runTooltip = (document: vscode.TextDocument, line: number) => XPathQuery.runTooltip(process.platform, !!XPathQuery.runsOn(document.getText(), line));
 		const changed = this.changed;
 		context.subscriptions.push(changed);
 		context.subscriptions.push(vscode.commands.registerCommand('xslt-xpath.showXPathQueryOutput', () => this.output.show(true)));
@@ -459,7 +546,7 @@ export class XPathQuery {
 			onDidChangeCodeLenses: changed.event,
 			provideCodeLenses: (document) => XPathQuery.runPlaces(document.getText()).filter((place) => !place.onBlankLine).map((place) =>
 				new vscode.CodeLens(new vscode.Range(place.expressionLine, 0, place.expressionLine, 0),
-					{ title: runTitle(), tooltip: XPathQuery.runTooltip(), command: 'xslt-xpath.runXPathQuery', arguments: [document.uri, place.expressionLine] }))
+					{ title: runTitle(document, place.expressionLine), tooltip: runTooltip(document, place.expressionLine), command: 'xslt-xpath.runXPathQuery', arguments: [document.uri, place.expressionLine] }))
 		}));
 		context.subscriptions.push(vscode.languages.registerInlayHintsProvider(selector, {
 			onDidChangeInlayHints: changed.event,
@@ -467,10 +554,15 @@ export class XPathQuery {
 				const text = document.getText();
 				const withCodeLens = codeLensOn(document);
 				const runs = XPathQuery.runPlaces(text).filter((place) => place.onBlankLine || !withCodeLens).map((place) => {
-					const label = new vscode.InlayHintLabelPart(runTitle());
-					label.command = { title: runTitle(), command: 'xslt-xpath.runXPathQuery', arguments: [document.uri, place.expressionLine] };
-					label.tooltip = XPathQuery.runTooltip();
-					const hint = new vscode.InlayHint(new vscode.Position(place.onBlankLine ? place.expressionLine - 1 : place.expressionLine, 0), [label]);
+					const title = runTitle(document, place.expressionLine);
+					// on the blank line before an indented expression: lined up with it - spaces before the label for the
+					// indent the blank line hasn't got
+					const indent = XPathQuery.indentOf(document.lineAt(place.expressionLine).text);
+					const blankLength = place.onBlankLine ? document.lineAt(place.expressionLine - 1).text.length : 0;
+					const label = new vscode.InlayHintLabelPart(place.onBlankLine ? ' '.repeat(Math.max(0, indent - XPathQuery.indentOf(document.lineAt(place.expressionLine - 1).text))) + title : title);
+					label.command = { title, command: 'xslt-xpath.runXPathQuery', arguments: [document.uri, place.expressionLine] };
+					label.tooltip = runTooltip(document, place.expressionLine);
+					const hint = new vscode.InlayHint(new vscode.Position(place.onBlankLine ? place.expressionLine - 1 : place.expressionLine, blankLength), [label]);
 					// before the expression, on its line
 					hint.paddingRight = !place.onBlankLine;
 					return hint;
@@ -569,8 +661,10 @@ export class XPathQuery {
 		const results = this.results.get(document.uri.toString()) ?? [];
 		const target = XPathQuery.target?.toString();
 		return XPathQuery.expressionStarts(text).flatMap((line) => {
-			const expression = XPathQuery.expressionAt(text, line)!;
-			const result = results.find((r) => r.expression === expression.text && r.target === target);
+			const chain = XPathQuery.chainAt(text, line)!;
+			const expression = chain[chain.length - 1];
+			const key = XPathQuery.chainKey(chain);
+			const result = results.find((r) => r.expression === key && r.target === target);
 			if (!result) {
 				return [];
 			}
@@ -681,8 +775,10 @@ export class XPathQuery {
 			return;
 		}
 		const at = line ?? (editor && editor.document === queryDocument ? editor.selection.active.line : 0);
-		const expression = XPathQuery.expressionAt(queryDocument.getText(), at);
-		if (!expression) {
+		// the expression, and those it runs on the results of, if it's indented under them
+		const chain = XPathQuery.chainAt(queryDocument.getText(), at);
+		const expression = chain?.[chain.length - 1];
+		if (!chain || !expression) {
 			vscode.window.showInformationMessage(`XPath query: no expression at the cursor - write one, then press ${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Enter.`);
 			return;
 		}
@@ -697,14 +793,15 @@ export class XPathQuery {
 			return;
 		}
 		const xmlDocument = await vscode.workspace.openTextDocument(target);
-		const { xpath, namespaces } = XPathQuery.withoutProlog(expression.text);
+		const request = XPathQuery.chainRequest(chain, XPathVersion.getQueryFileMode());
+		const key = XPathQuery.chainKey(chain);
 		this.diagnostics.delete(queryDocument.uri);
 		// only this expression's result, so it's easy to find
 		this.output.clear();
 		let result: XPathQueryResult;
 		try {
 			result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Evaluating XPath' }, () =>
-				this.evaluate(saxonJar, { xpath, xml: xmlDocument.getText(), systemId: target.toString(), namespaces }));
+				this.evaluate(saxonJar, { ...request, xml: xmlDocument.getText(), systemId: target.toString() }));
 		} catch (e: any) {
 			// a newer query stopped this one - e.g. one that didn't end: its result is shown instead
 			if (e?.message !== XPathQueryServer.superseded) {
@@ -717,24 +814,39 @@ export class XPathQuery {
 				`change the version in the status bar, or the XSLT.tasks.saxonJar setting`);
 		}
 		if (result.error) {
-			this.setResult(queryDocument, expression.text);
-			this.output.appendLine(`Error${result.error.code ? ' ' + result.error.code : ''} for ${expression.text.replace(/\s+/g, ' ').trim()}`);
+			// in the expression, or in one it runs on the results of
+			const failed = result.error.step !== undefined ? chain[result.error.step] ?? expression : expression;
+			this.setResult(queryDocument, key);
+			this.output.appendLine(`Error${result.error.code ? ' ' + result.error.code : ''} for ${failed.text.replace(/\s+/g, ' ').trim()}`);
 			this.output.appendLine('  ' + result.error.message.replace(/\n/g, '\n  '));
-			this.showError(queryDocument, expression, result.error);
+			this.showError(queryDocument, failed, result.error);
 			return;
 		}
-		this.setResult(queryDocument, expression.text, XPathQuery.resultSummary(result));
+		this.setResult(queryDocument, key, XPathQuery.resultSummary(result));
 		// from the References view's history or its Refresh: run again, on the XML file as it is then
 		const find = async (): Promise<XPathQueryFound | undefined> => {
 			const xml = await vscode.workspace.openTextDocument(target);
-			const again = await this.evaluate(saxonJar, { xpath, xml: xml.getText(), systemId: target.toString(), namespaces });
+			const again = await this.evaluate(saxonJar, { ...request, xml: xml.getText(), systemId: target.toString() });
 			if (again.error) {
 				vscode.window.showErrorMessage(`XPath query: ${again.error.code ?? 'error'} - ${again.error.message}`);
 				return undefined;
 			}
 			return { locations: await XPathQuery.locate(xml, again), message: XPathQuery.countText(again) };
 		};
-		await this.showResult(queryDocument, xmlDocument, expression.text, result, find);
+		await this.showResult(queryDocument, xmlDocument, chain.map((e) => e.text), result, find);
+	}
+
+	// what's sent to Saxon for a chain: its last expression - an XPath expression or an XSLT pattern - and those it runs on
+	// the results of, each with the namespaces declared for it and for those before it
+	public static chainRequest(chain: QueryExpression[], mode: XPathQueryMode) {
+		let namespaces: { [prefix: string]: string } = {};
+		const steps = chain.map((e) => {
+			const step = XPathQuery.withoutProlog(e.text);
+			namespaces = { ...namespaces, ...step.namespaces };
+			return { xpath: step.xpath, namespaces };
+		});
+		const last = steps[steps.length - 1];
+		return { xpath: last.xpath, namespaces: last.namespaces, context: steps.length > 1 ? steps.slice(0, -1) : undefined, pattern: mode === 'pattern' ? true : undefined };
 	}
 
 	// e.g. '12 items', or '1200 items (the first 1000 shown)'
@@ -817,11 +929,12 @@ export class XPathQuery {
 		vscode.window.setStatusBarMessage(`XPath query: ${error.code ?? 'error'} - see the Problems view`, 5000);
 	}
 
-	private async showResult(queryDocument: vscode.TextDocument, xmlDocument: vscode.TextDocument, expression: string, result: XPathQueryResult,
+	private async showResult(queryDocument: vscode.TextDocument, xmlDocument: vscode.TextDocument, chain: string[], result: XPathQueryResult,
 		find: () => Promise<XPathQueryFound | undefined>) {
 		const items = result.items ?? [];
 		const nodes = items.filter((item) => item.kind === 'node');
-		const oneLine = expression.replace(/\s+/g, ' ').trim();
+		// a chain as its expressions, outermost first: e.g. //order ▸ item[@qty > 10]
+		const oneLine = chain.map((e) => XPathQuery.withoutComments(e).replace(/\s+/g, ' ').trim()).join(' ▸ ');
 		const count = XPathQuery.countText(result);
 		const summary = count.replace(/^(\d+ items?)/, `$1 for ${oneLine}`);
 		this.output.appendLine(summary);
@@ -855,6 +968,6 @@ export class XPathQuery {
 		await vscode.window.showTextDocument(xmlDocument, { viewColumn: xmlEditor?.viewColumn ?? vscode.ViewColumn.One, preserveFocus: false,
 			selection: new vscode.Range(first, first) });
 		vscode.window.setStatusBarMessage(`XPath query: ${summary}`, 10000);
-		await XPathQueryResults.show(`XPath: ${oneLine}`, { locations, message: count }, find);
+		await XPathQueryResults.show(`${XPathVersion.getQueryFileMode() === 'pattern' ? 'Pattern' : 'XPath'}: ${oneLine}`, { locations, message: count }, find);
 	}
 }

@@ -519,16 +519,30 @@ export class XsltDefinitionProvider implements vscode.DefinitionProvider, vscode
 		let attNames: string[] = [];
 		let nodeNames: string[] = [];
 		let localLanguageConfig = this.languageConfig;
+		let queryContext: typeof XsltSymbolProvider.queryContext;
 		const isCommaTrigger = DocumentChangeHandler.consumeCommaTrigger(document, position);
 		if (this.docType === DocumentTypes.XPath) {
-			// in the 'Find Nodes with XPath' query file, the expression at the cursor on its own
+			// in the 'Find Nodes with XPath' query file, an expression indented under others runs on their results: names in
+			// that context. Found as if a character were typed at the cursor - its line may have only the indent so far.
+			// Before the expression at the cursor is analysed: the lexer is shared, and its tokens with it
+			if (XPathQuery.isQueryFile(document)) {
+				const line = document.lineAt(position.line).text;
+				const lines = document.getText().split('\n');
+				lines[position.line] = line.substring(0, position.character) + 'x' + line.substring(position.character);
+				const chain = XPathQuery.chainAt(lines.join('\n'), position.line);
+				if (chain && chain.length > 1) {
+					const lexer = this.getXPLexer();
+					const chainTokens = chain.slice(0, -1).map((e) => lexer.analyse(XPathQuery.withoutProlog(e.text).xpath, ExitCondition.None, { line: 0, startCharacter: 0, documentOffset: 0 }));
+					queryContext = XsltSymbolProvider.chainContextTokens(chainTokens, XPathSemanticTokensProvider.getGlobalInstructionData(), XPathVersion.getQueryFileMode() === 'pattern');
+				}
+			}
+			// the expression at the cursor on its own
 			const text = XPathQuery.isQueryFile(document) ? XPathQuery.separateBlockAt(document.getText(), position.line) : document.getText();
 			allTokens = this.getXPLexer().analyse(text, ExitCondition.None, lexPosition);
 			globalInstructionData = XPathSemanticTokensProvider.getGlobalInstructionData();
 			// names from the XML file: for the query file, the one it runs on - otherwise the XML context file, as shown
 			// in the status bar
 			uri = XPathQuery.isQueryFile(document) ? XPathQuery.target : DocumentChangeHandler.lastActiveXMLNonXSLUri ?? undefined;
-
 		} else {
 			if (this.docType === DocumentTypes.XSLT || this.docType === DocumentTypes.DCP) {
 				if ( DocumentChangeHandler.lastActiveXMLNonXSLUri) {
@@ -667,7 +681,13 @@ export class XsltDefinitionProvider implements vscode.DefinitionProvider, vscode
 				resolve(mapEntryKeys.length > 0 ? new vscode.CompletionList(mapEntryKeys, true) : undefined);
 				return;
 			}
-			completions= XsltTokenCompletions.getCompletions(localLanguageConfig, symbolsForXPath, xslVariable, attNames, nodeNames, document, allTokens, globalInstructionData, allImportedGlobals, position);
+			// set only while they're worked out: another request's may come next
+			XsltSymbolProvider.queryContext = queryContext;
+			try {
+				completions = XsltTokenCompletions.getCompletions(localLanguageConfig, symbolsForXPath, xslVariable, attNames, nodeNames, document, allTokens, globalInstructionData, allImportedGlobals, position);
+			} finally {
+				XsltSymbolProvider.queryContext = undefined;
+			}
 			if (completions && (this.docType === DocumentTypes.XSLT || this.docType === DocumentTypes.XPath)) {
 				// after an operand, only keyword operators - or at the start of an expression, snippets for 'for', 'let' etc. too
 				completions = XsltTokenCompletions.adjustExpressionCompletions(document, allTokens, position, !!localLanguageConfig.isVersion4 || this.isXPath40Document(document), completions);
