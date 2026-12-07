@@ -2419,19 +2419,29 @@ export class XsltTokenCompletions {
 			return completions;
 		}
 		let previous: BaseToken | undefined;
+		let previousIndex = -1;
 		for (const t of allTokens) {
 			if (tokenEnd(t) > wordStart) {
 				break;
 			}
 			previous = t;
+			previousIndex++;
 		}
 		// only whitespace between the operand and the word - not e.g. the end of the attribute value
 		const isOperatorPosition = !!previous && previous.tokenType < XsltTokenCompletions.xsltStartTokenNumber &&
 			XsltTokenCompletions.isValueCompletingToken(previous) && /^\s+$/.test(text.substring(tokenEnd(previous), wordStart));
+		if (isOperatorPosition && XsltTokenCompletions.closesIfCondition(allTokens, previousIndex)) {
+			// after the condition of an 'if', e.g. 'if (empty(@a)) |', only 'then' - a braced 'if' in XPath 4.0 has '{' instead
+			const item = new vscode.CompletionItem('then', vscode.CompletionItemKind.Keyword);
+			item.insertText = 'then ';
+			item.range = range;
+			return [item];
+		}
 		if (isOperatorPosition) {
 			const keywords = completions.filter((item) => item.kind === vscode.CompletionItemKind.Keyword);
 			const labels = keywords.map((item) => (typeof item.label === 'string' ? item.label : item.label.label).trim());
-			XsltTokenCompletions.operatorKeywords.concat(isVersion4 ? XsltTokenCompletions.operatorKeywords40 : []).forEach((keyword) => {
+			const elseKeyword = XsltTokenCompletions.isElseAllowed(allTokens, previousIndex, isVersion4) ? ['else'] : [];
+			elseKeyword.concat(XsltTokenCompletions.operatorKeywords, isVersion4 ? XsltTokenCompletions.operatorKeywords40 : []).forEach((keyword) => {
 				if (!labels.includes(keyword)) {
 					const item = new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword);
 					item.insertText = keyword + ' ';
@@ -2471,7 +2481,83 @@ export class XsltTokenCompletions {
 		return completions.concat(snippets);
 	}
 
-	public static readonly xdmTraceSnippetLabel = 'xdm:trace(…, label) - pretty-printed trace';
+	// the token at index is the ')' that closes the condition of an 'if', e.g. the last ')' of 'if (empty(@a))'
+	private static closesIfCondition(allTokens: BaseToken[], index: number) {
+		if (index < 0 || allTokens[index].tokenType !== TokenLevelState.operator || allTokens[index].charType !== CharLevelState.rB) {
+			return false;
+		}
+		let depth = 0;
+		for (let i = index; i > -1; i--) {
+			const t = allTokens[i];
+			if (t.tokenType !== TokenLevelState.operator) {
+				continue;
+			}
+			if (t.charType === CharLevelState.rB) {
+				depth++;
+			} else if (t.charType === CharLevelState.lB && --depth === 0) {
+				const before = allTokens[i - 1];
+				return before?.tokenType === TokenLevelState.complexExpression && before.value === 'if';
+			}
+		}
+		return false;
+	}
+
+	// 'else' may follow the token at index: it ends an operand in the 'then' branch of an 'if' without its 'else' - e.g.
+	// 'if (a) then 1 |', not within brackets opened in the branch - or, in XPath 4.0, it closes the braces of a braced 'if',
+	// e.g. 'if (a) { 1 } |'
+	private static isElseAllowed(allTokens: BaseToken[], index: number, isVersion4: boolean) {
+		const isOperator = (t: BaseToken, ...charTypes: CharLevelState[]) => t.tokenType === TokenLevelState.operator && charTypes.includes(<CharLevelState>t.charType);
+		if (isOperator(allTokens[index], CharLevelState.rBr)) {
+			if (!isVersion4) {
+				return false;
+			}
+			let braceDepth = 0;
+			for (let i = index; i > -1; i--) {
+				const t = allTokens[i];
+				if (t.tokenType >= XsltTokenCompletions.xsltStartTokenNumber) {
+					return false;
+				}
+				if (isOperator(t, CharLevelState.rBr)) {
+					braceDepth++;
+				} else if (isOperator(t, CharLevelState.lBr) && --braceDepth === 0) {
+					return XsltTokenCompletions.closesIfCondition(allTokens, i - 1);
+				}
+			}
+			return false;
+		}
+		let depth = 0;
+		// the 'else' of each nested 'if' passed, still to be matched with its 'then'
+		let elses = 0;
+		for (let i = index; i > -1; i--) {
+			const t = allTokens[i];
+			if (t.tokenType >= XsltTokenCompletions.xsltStartTokenNumber) {
+				return false;
+			}
+			if (isOperator(t, CharLevelState.rB, CharLevelState.rBr, CharLevelState.rPr)) {
+				depth++;
+			} else if (isOperator(t, CharLevelState.lB, CharLevelState.lBr, CharLevelState.lPr)) {
+				if (--depth < 0) {
+					// within brackets opened before any 'then'
+					return false;
+				}
+			} else if (depth === 0 && isOperator(t, CharLevelState.sep) && t.value === ',') {
+				// the 'then' branch is a single expression: a ',' ends it
+				return false;
+			} else if (depth === 0 && t.tokenType === TokenLevelState.complexExpression) {
+				if (t.value === 'else') {
+					elses++;
+				} else if (t.value === 'then') {
+					if (elses === 0) {
+						return true;
+					}
+					elses--;
+				}
+			}
+		}
+		return false;
+	}
+
+	public static readonly xdmTraceSnippetLabel ='xdm:trace(…, label) - pretty-printed trace';
 
 	// XSpec: an x:param for each parameter not already passed, for an element name after '<' in an x:call - of the template it
 	// calls, by name, or of the function, in order, with its type - undefined if it's not such a position. With the prefix
