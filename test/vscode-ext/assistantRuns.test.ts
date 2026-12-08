@@ -218,7 +218,11 @@ suite('MCP tools: how to run XSpec tests and a Schematron validation', function 
 		assert.match(output, /^assert \[error\] \/Q\{\}orders\[1\]\/Q\{\}order\[1\]/m, output);
 	});
 
-	test('profile_configuration: the Quick Run with Saxon\'s profile, several runs, in the temporary files - and the command that summarises it', async () => {
+	test('profile_configuration: the Quick Run with Saxon\'s profile, several runs, in the temporary files - and the command that summarises it', async function () {
+		// profiling needs Saxon-PE or EE: with a real Saxon-HE jar it's refused, as the next test checks
+		if (realJar && /-he-/i.test(path.basename(realJar))) {
+			this.skip();
+		}
 		const result = await ProfileConfiguration.describe(path.join(xspecDemo, 'order-report.xsl'));
 		assert.isFalse(result.isError, result.text);
 		const text = result.text;
