@@ -604,11 +604,30 @@ async function testSingletonVariable(saxonJar) {
 function testXPathQuery(saxonJar) {
     const xml = '<orders xmlns="urn:orders" xmlns:x="urn:extra">\n  <order id="A1" status="late"><item>pen</item><x:note>urgent</x:note></order>\n' +
         '  <order id="B2" status="ok"><item>ink</item></order>\n</orders>';
-    const query = (xpath, namespaces, xpathVersion) => {
+    const query = (xpath, namespaces, xpathVersion, more) => {
         const result = require('child_process').spawnSync('java', ['-cp', [adapterJar, saxonJar].join(path.delimiter), 'com.deltaxml.xslt.debug.XPathQuery'],
-            { input: JSON.stringify({ xpath, xml, systemId: 'file:///tmp/orders.xml', namespaces, xpathVersion }), encoding: 'utf8' });
+            { input: JSON.stringify({ xpath, xml, systemId: 'file:///tmp/orders.xml', namespaces, xpathVersion, ...more }), encoding: 'utf8' });
         return JSON.parse(result.stdout);
     };
+    const paths = (result) => result.error ? result.error : result.items.map((item) => item.path ?? item.value);
+    // an XSLT match pattern: the nodes it matches, anywhere - attributes, text and the document node too - in document
+    // order; a function call a pattern can't have is Saxon's static error
+    const match = (pattern, context) => query(pattern, undefined, undefined, { pattern: true, context });
+    assert.deepStrictEqual(paths(match('item')), ['/orders/order[1]/item', '/orders/order[2]/item']);
+    assert.deepStrictEqual(paths(match("order[@status = 'ok']/item | @id")), ['/orders/order[1]/@id', '/orders/order[2]/@id', '/orders/order[2]/item']);
+    assert.deepStrictEqual(paths(match('x:note/text()')), ['/orders/order[1]/x:note/text()']);
+    assert.deepStrictEqual(paths(match('/')), ['/']);
+    assert.strictEqual(match('count(item)').error.code, 'XTSE0340');
+    // a chain: a pattern matches within the nodes before it, them included - an expression runs on each of them, its
+    // nodes put together as '/' does
+    assert.deepStrictEqual(paths(match('item', [{ xpath: "order[@status = 'late']" }])), ['/orders/order[1]/item']);
+    assert.deepStrictEqual(paths(match('@id', [{ xpath: 'order' }, { xpath: 'order[item]' }])), ['/orders/order[1]/@id', '/orders/order[2]/@id']);
+    assert.deepStrictEqual(paths(query('..', undefined, undefined, { context: [{ xpath: '//item' }] })), ['/orders/order[1]', '/orders/order[2]']);
+    assert.deepStrictEqual(paths(query('string(@id)', undefined, undefined, { context: [{ xpath: '//order' }] })), ['A1', 'B2']);
+    assert.deepStrictEqual(paths(query('p:note', undefined, undefined, { context: [{ xpath: '//order' }], namespaces: { p: 'urn:extra' } })), ['/orders/order[1]/x:note']);
+    // an error in an expression before: which one
+    const inChain = query('item', undefined, undefined, { context: [{ xpath: '//order' }, { xpath: '*[' }] }).error;
+    assert.deepStrictEqual([inChain.code, inChain.step], ['XPST0003', 1]);
     assert.deepStrictEqual(query("//order[@status = 'late']/item").items, [{ kind: 'node', nodeKind: 'element', path: '/orders/order[1]/item', positions: [1, 1, 1] }]);
     assert.deepStrictEqual(query('//order[2]/@id | //x:note/text()').items.map((item) => [item.nodeKind, item.positions, item.name, item.value]),
         [['text', [1, 1, 2], undefined, 'urgent'], ['attribute', [1, 2], 'id', 'B2']]);

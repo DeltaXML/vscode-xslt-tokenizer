@@ -64,6 +64,11 @@ export class TaskConfiguration {
 		for (const task of tasks) {
 			const definition = definitions.get(task.type as string);
 			lines.push(`  '${task.label ?? '(no label)'}' - type ${task.type} (${TaskConfiguration.kinds[task.type as string]})`);
+			// a Saxon jar of its own, which the task runs with - not the XSLT.tasks.saxonJar setting
+			const ownJar = typeof task.saxonJar === 'string' && task.saxonJar !== '${config:XSLT.tasks.saxonJar}' ? unquotedPath(task.saxonJar)?.trim() : undefined;
+			if (ownJar) {
+				lines.push(`    saxonJar: ${/\$\{(?!workspaceFolder\})/.test(ownJar) ? ownJar : resolve(ownJar)} - its own, not the XSLT.tasks.saxonJar setting`);
+			}
 			const problems = definition ? TaskConfiguration.problems(task, definition, inputIds, resolve) : [];
 			if (typeof task.label === 'string' && (labels.get(task.label) ?? 0) > 1) {
 				problems.push(`another task has the label '${task.label}' - Quick Run and the debugger find a task by its label`);

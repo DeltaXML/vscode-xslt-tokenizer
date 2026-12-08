@@ -2,7 +2,7 @@
 	"name": "xslt-xpath",
 	"displayName": "XSLT/XPath for Visual Studio Code",
 	"description": "XSLT 3.0/4.0 and XPath 3.1/4.0 language support - linting, auto-completion, code documentation and Quick Run with Saxon",
-	"version": "2.2.0",
+	"version": "2.3.0",
 	"publisher": "deltaxml",
 	"icon": "xslt-xpath.png",
 	"galleryBanner": {
@@ -38,7 +38,9 @@
 		"xml catalog",
 		"xspec",
 		"mcp",
-		"mcp server"
+		"mcp server",
+		"ixml",
+		"invisible xml"
 	],
 	"engines": {
 		"vscode": "^1.138.0"
@@ -52,6 +54,8 @@
 		"Testing"
 	],
 	"activationEvents": [
+		"onWebviewPanel:ixmlReference",
+		"onFileSystem:ixml-builder",
 		"onLanguage:xml",
 		"onLanguage:bpmn",
 		"onCommand:workbench.action.tasks.runTask",
@@ -64,6 +68,10 @@
 	"main": "./out/src/extension.js",
 	"contributes": {
 		"configurationDefaults": {
+			"[ixml]": {
+				"editor.wordBasedSuggestions": "off",
+				"editor.semanticHighlighting.enabled": true
+			},
 			"[xslt]": {
 				"editor.defaultFormatter": "deltaxml.xslt-xpath",
 				"editor.formatOnSaveMode": "file",
@@ -83,6 +91,7 @@
 				"editor.formatOnSave": false,
 				"editor.formatOnPaste": true,
 				"editor.formatOnType": true,
+				"editor.semanticHighlighting.enabled": true,
 				"editor.wordSeparators": "`~!@#%^&*()=+[{]}\\|;'\",:<>/?$",
 				"editor.detectIndentation": true,
 				"editor.insertSpaces": true,
@@ -157,7 +166,7 @@
 			{
 				"command": "xslt-xpath.addXPathLocationToQueries",
 				"key": "alt+g",
-				"when": "editorTextFocus && editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/"
+				"when": "editorTextFocus && editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/"
 			},
 			{
 				"command": "xslt-xpath.tabToIndentation",
@@ -221,6 +230,35 @@
 		],
 		"commands": [
 			{
+				"command": "xslt-xpath.ixmlOpenBuilder",
+				"title": "Open Grammar Builder",
+				"category": "Invisible XML",
+				"icon": "$(beaker)"
+			},
+			{
+				"command": "xslt-xpath.ixmlChooseSample",
+				"title": "Load the Grammar Builder's Input from a File...",
+				"category": "Invisible XML",
+				"icon": "$(folder-opened)"
+			},
+			{
+				"command": "xslt-xpath.ixmlShowReference",
+				"title": "Show Syntax Reference",
+				"category": "Invisible XML",
+				"icon": "$(book)"
+			},
+			{
+				"command": "xslt-xpath.ixmlSaveGrammarAs",
+				"title": "Save Grammar As...",
+				"category": "Invisible XML",
+				"icon": "$(save-as)"
+			},
+			{
+				"command": "xslt-xpath.ixmlNewFromExample",
+				"title": "New Grammar from Example...",
+				"category": "Invisible XML"
+			},
+			{
 				"command": "xslt-xpath.setUpClaudeMcp",
 				"title": "Set Up MCP Server for Claude Code",
 				"category": "XSLT"
@@ -262,6 +300,11 @@
 			{
 				"command": "xslt-xpath.toggleXPathQueryVersion",
 				"title": "Switch XPath Version of Queries (3.1 / 4.0)",
+				"category": "XML"
+			},
+			{
+				"command": "xslt-xpath.chooseXPathQueryMode",
+				"title": "Choose Query Kind (XPath 3.1 / 4.0, XSLT Patterns)",
 				"category": "XML"
 			},
 			{
@@ -681,16 +724,46 @@
 				},
 				{
 					"command": "xslt-xpath.findNodesWithXPath",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/",
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/",
 					"group": "3_xpath@1"
 				},
 				{
 					"command": "xslt-xpath.addXPathLocationToQueries",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/",
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/",
 					"group": "3_xpath@2"
 				}
 			],
 			"editor/title": [
+				{
+					"command": "xslt-xpath.ixmlOpenBuilder",
+					"when": "resourceLangId == ixml",
+					"group": "navigation"
+				},
+				{
+					"command": "xslt-xpath.ixmlSaveGrammarAs",
+					"when": "resourceLangId == ixml && resourceScheme == ixml-builder",
+					"group": "navigation"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "resourceScheme == ixml-builder && resourceFilename =~ /^\\(ixml input\\) /",
+					"group": "navigation@1"
+				},
+				{
+					"command": "xslt-xpath.ixmlShowReference",
+					"when": "resourceLangId == ixml || resourceScheme == ixml-builder",
+					"group": "navigation@9"
+				},
+				{
+					"command": "xslt-xpath.ixmlNewFromExample",
+					"when": "resourceLangId == ixml",
+					"group": "1_ixml@1"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "resourceLangId == ixml",
+					"group": "1_ixml@2"
+				},
 				{
 					"command": "xslt-xpath.quickRunXml",
 					"alt": "xslt-xpath.quickRunSwitchProcessor",
@@ -699,7 +772,7 @@
 				},
 				{
 					"command": "xslt-xpath.findNodesWithXPath",
-					"when": "resourceLangId == xml",
+					"when": "resourceLangId =~ /^(xml|dv2-encoded|dv2-decoded)$/",
 					"group": "navigation"
 				},
 				{
@@ -837,6 +910,18 @@
 			],
 			"commandPalette": [
 				{
+					"command": "xslt-xpath.ixmlOpenBuilder",
+					"when": "editorLangId == ixml"
+				},
+				{
+					"command": "xslt-xpath.ixmlChooseSample",
+					"when": "editorLangId == ixml || resourceScheme == ixml-builder"
+				},
+				{
+					"command": "xslt-xpath.ixmlSaveGrammarAs",
+					"when": "editorLangId == ixml && resourceScheme == ixml-builder"
+				},
+				{
 					"command": "xslt-xpath.checkFolderProblems",
 					"when": "false"
 				},
@@ -861,8 +946,12 @@
 					"when": "editorLangId == xpath && resourceFilename == queries.xpath"
 				},
 				{
+					"command": "xslt-xpath.chooseXPathQueryMode",
+					"when": "editorLangId == xpath && resourceFilename == queries.xpath"
+				},
+				{
 					"command": "xslt-xpath.addXPathLocationToQueries",
-					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn)$/"
+					"when": "editorLangId =~ /^(xml|dcp|sch|xspec|bpmn|dv2-encoded|dv2-decoded)$/"
 				},
 				{
 					"command": "xslt-xpath.chooseTopLevelStylesheet",
@@ -2251,6 +2340,24 @@
 				}
 			},
 			{
+				"id": "ixml",
+				"aliases": [
+					"Invisible XML",
+					"ixml"
+				],
+				"extensions": [
+					".ixml"
+				],
+				"filenamePatterns": [
+					"(ixml) *"
+				],
+				"configuration": "./ixml-language-configuration.json",
+				"icon": {
+					"light": "./resources/icons/ixml.svg",
+					"dark": "./resources/icons/ixml.svg"
+				}
+			},
+			{
 				"id": "bpmn",
 				"aliases": [
 					"BPMN",
@@ -2264,6 +2371,9 @@
 			},
 			{
 				"id": "xml",
+				"filenamePatterns": [
+					"(ixml output) *"
+				],
 				"aliases": [
 					"XML",
 					"xml"
@@ -2337,6 +2447,11 @@
 			}
 		],
 		"grammars": [
+			{
+				"language": "ixml",
+				"scopeName": "source.ixml",
+				"path": "./syntaxes/ixml.tmLanguage.json"
+			},
 			{
 				"language": "xpath-signature",
 				"scopeName": "source.xpath-signature",
@@ -2601,6 +2716,7 @@
 		"test": "npm run compile && node scripts/run-vscode-tests.js --extensionDevelopmentPath=.",
 		"unit-test": "mocha --require ts-node/register test/**/*.spec.ts",
 		"w3c-lint": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.w3c.js --extensionDevelopmentPath=.",
+		"test-redhat": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.",
 		"xspec-lint": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.xspec.js --extensionDevelopmentPath=.",
 		"generate-xpath40-functions": "xslt3 -xsl:resources/xslt/saxon-functions-to-typescript.xsl -s:resources/data/saxon-functions.xml -o:src/xpath40FunctionDetails.ts",
 		"update-saxon-functions": "curl -sfL https://www.saxonica.com/documentation13/doc/functions.xml -o resources/data/saxon-functions.xml && npm run generate-xpath40-functions"

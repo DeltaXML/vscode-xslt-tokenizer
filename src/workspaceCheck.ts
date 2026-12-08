@@ -22,8 +22,11 @@ import { PackageScope } from './packageScope';
  * longer apply. Errors only, unless the XSLT.workspaceCheck.includeWarnings setting is on.
  */
 export class WorkspaceCheck implements vscode.Disposable {
-	// the linter's source (see XsltTokenDiagnostics.source), with what tells these problems from an open file's
-	public static readonly source = `${XsltTokenDiagnostics.source} (workspace check)`;
+	// the linter's source (see XsltTokenDiagnostics.source), with what tells these problems from an open file's - a getter,
+	// as this module is loaded while xsltTokenDiagnostics is (through its imports), before XsltTokenDiagnostics is defined
+	public static get source() {
+		return `${XsltTokenDiagnostics.source} (workspace check)`;
+	}
 	public static readonly clearTitle = 'Clear';
 	private static readonly askAbove = 1000;
 	private readonly collection = vscode.languages.createDiagnosticCollection('xslt-workspace-check');

@@ -5,6 +5,7 @@
  *  DeltaXML Ltd. - xmlDocumentFormattingProvider
  */
 import * as vscode from 'vscode';
+import { XPathVersion } from './xpathVersion';
 import { XslLexer, XMLCharState, XSLTokenLevelState, LanguageConfiguration, DocumentTypes } from './xslLexer';
 import { CharLevelState, TokenLevelState, BaseToken, XPathLexer, ExitCondition, LexPosition } from './xpLexer';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
@@ -139,11 +140,55 @@ export class XMLDocumentFormattingProvider implements vscode.DocumentFormattingE
 			return [];
 		}
 		try {
-			return this.formatRange(document, range, options);
+			return this.docType === DocumentTypes.XPath && XPathVersion.isQueryFile(document) ? this.formatQueryExpressions(document, range, options) :
+				this.formatRange(document, range, options);
 		} finally {
 			this.isCloseTag = false;
 		}
 	};
+
+	// 'Find Nodes with XPath's query file, formatting one expression: its text - the file's, with every other expression
+	// blanked - and its first line's indentation, which its lines are indented from
+	private queryExpression: { text: string; base: string } | undefined;
+
+	// the query file: each expression - lines between blank ones - formatted on its own, from its first line's
+	// indentation, which is kept: an expression indented under another runs on that one's results. After Enter, the new
+	// line is indented as the next line of the expression it follows - unless that's a blank line, a new expression's
+	// start, where the indentation VS Code gives it is kept
+	private formatQueryExpressions(document: vscode.TextDocument, range: vscode.Range, options: vscode.FormattingOptions): vscode.TextEdit[] {
+		const lines = document.getText().split('\n');
+		const isBlank = (i: number) => lines[i].trim() === '';
+		const result: vscode.TextEdit[] = [];
+		for (let start = 0; start < lines.length; start++) {
+			if (isBlank(start)) {
+				continue;
+			}
+			let end = start;
+			while (end + 1 < lines.length && !isBlank(end + 1)) {
+				end++;
+			}
+			// after Enter at the end of the expression: the new line, empty or as VS Code indented it, is its next line
+			const last = this.onType && this.onTypeLine === end + 1 ? end + 1 : end;
+			const from = Math.max(start, range.start.line);
+			const to = Math.min(last, range.end.line);
+			if (from <= to) {
+				const kept = lines.map((line, i) => i >= start && i <= end ? line : line.replace(/[^\r]/g, ' '));
+				if (last > end) {
+					// a character on the new line, for a token there to indent it by
+					kept[last] = kept[last].replace(/\r?$/, (cr) => 'x' + cr);
+				}
+				this.queryExpression = { text: kept.join('\n'), base: /^[ \t]*/.exec(lines[start])![0] };
+				try {
+					const expressionRange = new vscode.Range(from, from === range.start.line ? range.start.character : 0, to, document.lineAt(to).range.end.character);
+					result.push(...this.formatRange(document, expressionRange, options).filter((edit) => edit.range.start.line >= from && edit.range.start.line <= to));
+				} finally {
+					this.queryExpression = undefined;
+				}
+			}
+			start = end;
+		}
+		return result;
+	}
 
 	private formatRange(document: vscode.TextDocument, range: vscode.Range, options: vscode.FormattingOptions): vscode.TextEdit[] {
 		// the end tag of an xsl:note, with the document's prefix for XSLT, e.g. </xslt:note
@@ -185,7 +230,7 @@ export class XMLDocumentFormattingProvider implements vscode.DocumentFormattingE
 		}
 		const lexPosition: LexPosition = { line: 0, startCharacter: 0, documentOffset: 0 };
 		let allTokens = this.docType === DocumentTypes.XPath ?
-			this.xpLexer.analyse(document.getText(), ExitCondition.None, lexPosition) :
+			this.xpLexer.analyse(this.queryExpression?.text ?? document.getText(), ExitCondition.None, lexPosition) :
 			this.xslLexer.analyse(stringForTokens);
 
 		let lineNumber = -1;
@@ -670,12 +715,14 @@ export class XMLDocumentFormattingProvider implements vscode.DocumentFormattingE
 						}
 					} else if (!(preserveSpace || isPreserveSpaceElement)) {
 						if (this.replaceIndendation) {
+							// in the query file, from the expression's first line's indentation
+							const base = this.queryExpression?.base ?? '';
 							if (addNewLine) {
 								let editPos = new vscode.Position(loopLineNumber, token.startCharacter);
-								let replacementString = newLineString + indentString.repeat(requiredIndentLength);
+								let replacementString = newLineString + base + indentString.repeat(requiredIndentLength);
 								result.push(vscode.TextEdit.insert(editPos, replacementString));
 							} else {
-								let replacementString = indentString.repeat(requiredIndentLength);
+								let replacementString = base + indentString.repeat(requiredIndentLength);
 								// only where the indentation changes
 								if (currentLine.text.substring(0, currentLine.firstNonWhitespaceCharacterIndex) !== replacementString) {
 									result.push(this.getReplaceLineIndentTextEdit(currentLine, replacementString));

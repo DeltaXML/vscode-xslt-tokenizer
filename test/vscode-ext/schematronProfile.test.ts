@@ -84,7 +84,8 @@ suite('Schematron: profiling a schema', function () {
 
 	test('with a real Saxon jar, in XSLT_TEST_SAXON_JAR: the rules and global lets of a schema, and the functions it uses', async function () {
 		const saxonJar = process.env.XSLT_TEST_SAXON_JAR;
-		if (!saxonJar || /-HE-/.test(saxonJar)) {
+		// profiling needs Saxon-PE or EE - e.g. not saxon-he-13.1.jar
+		if (!saxonJar || /-he-/i.test(path.basename(saxonJar))) {
 			this.skip();
 		}
 		const demo = path.join(__dirname, '..', '..', '..', 'sample', 'schematron-demo');

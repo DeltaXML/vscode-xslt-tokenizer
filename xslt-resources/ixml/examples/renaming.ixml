@@ -1,0 +1,9 @@
+ixml version "1.1".
+{ ixml 1.1 renaming: name>alias gives what a rule makes another name in the XML.
+  Here one rule, time, makes both a from and a to element. }
+ranges: range++-#a, -#a?.
+range: time>from, -" to ", time>to.
+time: hour, ":", minute.
+-hour: d, d?.
+-minute: d, d.
+-d: ["0"-"9"].

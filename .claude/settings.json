@@ -134,10 +134,41 @@
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Schematron includes|Schematron 1.5\")",
       "Bash(XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'from the output to its source')",
       "Bash(sed -n 139,144p navigation.xml)",
-      "Bash(grep -n \"<li><strong>Outline</strong>\" schematron.xml)"
+      "Bash(grep -n \"<li><strong>Outline</strong>\" schematron.xml)",
+      "Bash(grep -n \"^    [A-Za-z0-9]*,\\\\?$\" src/xpLexer.ts)",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Lexical problems\")",
+      "Bash(grep -v \"AgentHost\\\\|DEP0169\\\\|trace-deprecation\\\\|^$\")",
+      "Bash(java -cp ~/opt/SaxonPE13-1J/saxon-pe-13.1.jar net.sf.saxon.Transform -xsl:probe.xsl -it)",
+      "WebFetch(domain:www.w3.org)",
+      "Bash(unzip -l ~/opt/SaxonPE13-1J/saxon-pe-13.1.jar)",
+      "Bash(javap -c -p -cp . net.sf.saxon.ma.json.ParseJsonFn)",
+      "Bash(javap -c -p -cp . net.sf.saxon.functions.SystemProperty)",
+      "Bash(javap -c -p -cp . net.sf.saxon.functions.AvailableSystemProperties)",
+      "Bash(java -cp ~/opt/SaxonPE13-1J/saxon-pe-13.1.jar net.sf.saxon.Transform -xsl:p4-3.0-noext.xsl -it)",
+      "Bash(java -cp ~/opt/SaxonPE13-1J/saxon-pe-13.1.jar net.sf.saxon.Transform -xsl:probe.xsl -it --allowSyntaxExtensions:on)",
+      "Bash(xargs grep -l \"mkdtemp\")",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Built-in function options\")",
+      "Bash(grep -v -E \"AgentHost|DEP0169|trace-deprecation|^\\\\[|^Via|^$|shared storage|update#\")",
+      "Bash(grep -n \"} else if \\(!enumValues && !RecordTypes.isLiteralAllowed\\(valueToken, option.type\\)\\) {\" src/recordTypes.ts)",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Built-in function options|the template rules each input node\")",
+      "Bash(grep -n \"File not found: \\\\${resolved}\\\\`, true\\);\" src/mcp/xsltMcpTools.ts)",
+      "Bash(node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.)",
+      "Bash(REDHAT_TEST_FILES='out/test/redhat/probeCompletion.test.js' node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.)",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema\")",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XML completion without a schema|suggestions opened|suggestOnTyping|typing\")",
+      "Bash(XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonHE13-0J/saxon-he-13.0.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'highlight probe')",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"syntax reference\")",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"lint_file\")",
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML|MCP tool input_rules|XSLT import precedence|Import index')",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"title bar\")",
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Invisible XML' --invert)",
+      "Bash(cp /private/tmp/claude-502/-Users-phil-fearon-dev-vscode-xslt-tokenizer/5af03f9c-2dc0-4b67-9119-1cd96efc3295/scratchpad/xdoc-md.txt *)",
+      "Bash(XSLT_TEST_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar XSPEC_SAXON_JAR=/Users/phil.fearon/opt/SaxonPE13-1J/saxon-pe-13.1.jar node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep 'Built-in function options')",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"XSLT 3.0 with item types|Built-in function options\")"
     ],
     "additionalDirectories": [
-      "/Users/phil.fearon/Documents/github/xdm-viewer/tests"
+      "/Users/phil.fearon/Documents/github/xdm-viewer/tests",
+      "/Users/phil.fearon/dev/vscode-xslt-tokenizer/xslt-resources/ixml/examples"
     ]
   }
 }

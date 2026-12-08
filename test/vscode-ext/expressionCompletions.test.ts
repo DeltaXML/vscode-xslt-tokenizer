@@ -41,6 +41,36 @@ suite('XPath keyword completions', () => {
 		assert.sameMembers((await labels(select('1 ¦'), '4.0')).map((l) => l.trim()), operators.concat('otherwise', 'is-not', 'precedes', 'follows', 'precedes-or-is', 'follows-or-is'));
 	});
 
+	test("after the condition of an 'if', only 'then'", async () => {
+		assert.sameMembers((await labels(select('if (empty(@a)) ¦'))).map((l) => l.trim()), ['then']);
+		assert.sameMembers((await labels(select('if (empty(@a)) th¦'), '4.0')).map((l) => l.trim()), ['then']);
+	});
+
+	test("after a parenthesized expression that isn't an 'if' condition, the operators", async () => {
+		assert.sameMembers((await labels(select('if (1) then (empty(@a)) ¦'))).map((l) => l.trim()), operators.concat('else'));
+		assert.sameMembers((await labels(select('(empty(@a)) ¦'))).map((l) => l.trim()), operators);
+	});
+
+	test("in the 'then' branch of an 'if', 'else' too", async () => {
+		assert.sameMembers((await labels(select('if (empty(@a)) then 1 ¦'))).map((l) => l.trim()), operators.concat('else'));
+		assert.sameMembers((await labels(select('if (empty(@a)) then $x + count(*) el¦'))).map((l) => l.trim()), operators.concat('else'));
+		// the outer 'if' has no 'else' yet
+		assert.include((await labels(select('if (1) then if (2) then 3 else 4 ¦'))).map((l) => l.trim()), 'else');
+	});
+
+	test("no 'else' where the 'then' branch has ended, or within brackets in it", async () => {
+		const noElse = ['if (1) then 2 else 3 ¦', 'if (1) then 2, 3 ¦', 'if (1) then (2 ¦', 'f(if (1) then 2, 3 ¦', 'if (1) then if (2) then 3 else 4 else 5 ¦'];
+		for (const expression of noElse) {
+			assert.notInclude((await labels(select(expression))).map((l) => l.trim()), 'else', expression);
+		}
+	});
+
+	test("in XPath 4.0, 'else' after a braced 'if' too", async () => {
+		assert.include((await labels(select('if (1) { 2 } ¦'), '4.0')).map((l) => l.trim()), 'else');
+		assert.notInclude((await labels(select('if (1) { 2 } else { 3 } ¦'), '4.0')).map((l) => l.trim()), 'else');
+		assert.notInclude((await labels(select('map { 1: 2 } ¦'), '4.0')).map((l) => l.trim()), 'else');
+	});
+
 	test("after the bound expression of a 'for', 'return' too", async () => {
 		assert.includeMembers((await labels(select('for $i in (1, 2) ¦'))).map((l) => l.trim()), ['return', 'cast as']);
 	});

@@ -35,9 +35,9 @@ run commands - rather than guessing those commands.
 | `find_declaration` | Read one declaration's parameters, types and documentation (its `xsl:note`, or a comment above it) |
 | `find_references` | Find every use of a component, including the XSpec scenarios that test it - **before changing or renaming** it |
 | `module_imports` | See the import/include/package tree and import precedence |
-| `lint_file` / `lint_files` | Check one module, XSpec file or Schematron schema, or a folder, as the Problems view does - **after every edit** |
+| `lint_file` / `lint_files` | Check one module, XSpec file or Schematron schema, or a folder, as the Problems view does - **after every edit**. `lint_file` also checks an XML file you write or change, e.g. test data or a sample source: its well-formedness, and its schema or DTD with Red Hat's XML extension, if installed |
 | `evaluate_xpath` | Try an XPath expression on the stylesheet's source XML before relying on it |
-| `xpath_function` | Look up a built-in function's signature, for XPath 3.1 or 4.0 |
+| `xpath_function` | Look up a built-in function's signature, for XPath 3.1 or 4.0 - with the options of an options map, e.g. `serialize`'s |
 | `describe_type` | Read an XSLT 4.0 record or enumeration item type |
 | `run_configuration` | Get the user's Saxon jar and edition, XML context file, parameters, catalog, packages - and for a stylesheet, the exact command that runs it |
 | `test_configuration` | For an XSpec file: the commands that compile and run its tests as the Test Explorer does, and the command that summarises the result as text |
@@ -50,11 +50,16 @@ read the summary each gives, not the exit code.
 ## Workflow
 
 1. **Find the XSLT version.** Check the stylesheet's `version` attribute (or `lint_file` on a neighbour). Never raise it unless asked,
-   and don't use 4.0 syntax in a 3.0 stylesheet. For a 4.0 function, check `xpath_function` with `xpathVersion: "4.0"`.
+   and don't use 4.0 syntax in a 3.0 stylesheet. Before using a function you're not certain of - its arguments, their order,
+   keyword names, or whether it's 4.0 only - check `xpath_function` (with `xpathVersion: "4.0"` for a 4.0 stylesheet): it's
+   cheaper than finding out at run time.
 2. **See what exists.** `list_declarations` for the module; `find_declaration` for the ones you may call. Reuse; don't write a
    second copy of a function that's already imported.
-3. **Check an XPath on real input.** `run_configuration` names the XML context file; `evaluate_xpath` on it for a `select`,
-   a `test` or a match pattern. See the notes below on namespaces.
+3. **Check an XPath on real input.** `run_configuration` names the XML context file. For a file you haven't seen, or one too
+   large to read, get its structure first with the summary below ("Understanding an XML file"). Then `evaluate_xpath` on it for a `select`,
+   a `test` or a match pattern. See the notes below on namespaces. For an expression that doesn't need the input - a regex,
+   a string or date function - give any XML file as `path` (e.g. the stylesheet itself) and test it on literal strings.
+   After declaring a record or enumeration type (`xsl:item-type`), `describe_type` shows how its fields were read.
 4. **Edit, then lint.** Run `lint_file` after each change and fix what it reports before moving on. For a module that another
    stylesheet imports or includes, lint it with its top-level stylesheet's declarations (it finds the one in the workspace; give
    `topLevelStylesheet` for another). Use `lint_files` after a change that touches several modules.
@@ -90,6 +95,41 @@ read the summary each gives, not the exit code.
   need Saxon-PE or EE (not HE). Nodes are listed with the line and column where they start.
 - XPath 4.0 by default; Saxon-HE can only evaluate 3.1, and the result says so.
 
+### Understanding an XML file
+
+Before writing XSLT for an XML file - a transform's source, a lookup file read with `doc()`, its expected output - get a summary of
+it rather than reading it, especially if it's large. Run this with `evaluate_xpath` on the file, with `xpathVersion: "3.1"` (it works
+with every Saxon edition). It gives one line per element name, so its length depends on the names, not the file's size: the count,
+the parents it's in, its attributes, and `text` if it has text content - an element with `text` and child elements has mixed content.
+The first line gives the namespaces as the file writes them: an unprefixed name in a namespace needs `xpath-default-namespace` or a prefix.
+
+```xpath
+let $byName := map:merge(//* ! map { name(): . }, map { 'duplicates': 'combine' }),
+    $namespaces := distinct-values(//(*|@*)[namespace-uri()] ! ((substring-before(name(), ':')[.], '(no prefix)')[1] || ' = ' || namespace-uri()))
+return string-join((count(//*) || ' elements, ' || map:size($byName) || ' names; root: ' || name(/*) || '; namespaces: ' || (string-join($namespaces, ', ')[.], 'none')[1],
+  sort(map:keys($byName)) ! (let $e := $byName(.) return . || ' ' || count($e)
+    || (let $p := distinct-values($e/parent::*/name()) return if (exists($p)) then ' - in: ' || string-join($p, ' ') else '')
+    || (let $a := distinct-values($e/@*/name()) return if (exists($a)) then ' - @: ' || string-join($a, ' ') else '')
+    || (if ($e/text()[normalize-space()]) then ' - text' else ''))), codepoints-to-string(10))
+```
+
+Then follow up on what matters for the task - e.g. the values of an attribute or element, with how often each occurs, to see if it's
+a fixed set of codes, a key, or free text (replace `//order/@status` with the nodes):
+
+```xpath
+let $counts := map:merge(//order/@status ! map { string(.): 1 }, map { 'duplicates': 'combine' })
+return string-join(sort(map:keys($counts)) ! (. || '  ' || count($counts(.))), codepoints-to-string(10))
+```
+
+For regular data - records with few element names - every path with its count shows the nesting exactly. Don't use it for
+documents with deep or varied nesting, e.g. narrative text or a stylesheet: the paths multiply and the result can be too long to read.
+
+```xpath
+let $paths := (//* ! string-join(ancestor-or-self::*/name(), '/'), //@* ! (string-join(../ancestor-or-self::*/name(), '/') || '/@' || name())),
+    $counts := map:merge($paths ! map { .: 1 }, map { 'duplicates': 'combine' })
+return string-join(sort(map:keys($counts)) ! ('/' || . || '  ' || count($counts(.))), codepoints-to-string(10))
+```
+
 ## XSLT habits that avoid common errors
 
 - Declare `xmlns:xs`, `xmlns:map`, `xmlns:array` and `xmlns:math` where used, and `exclude-result-prefixes` for the ones the
@@ -105,10 +145,21 @@ read the summary each gives, not the exit code.
   it for `lt` to avoid the escape: `lt`, `gt` and the other value comparisons are for operands you know are single items (they
   raise an error on a sequence, and compare differently), not a spelling of `<`.
 - Regular expressions (`matches`, `replace`, `tokenize`, `analyze-string`) are fine in XSLT 2.0 and later - use them where they're the
-  right tool.
+  right tool. When porting from another language, XPath's regex dialect differs: no `\b`, lookahead or lookbehind, flags go in the
+  flags argument (not `(?i)`), and `\w` is any character but punctuation, separators and controls - so symbols such as
+  `+`, `$` and `=` match it, but `_` doesn't (unlike Python, JavaScript or Java). Test a ported regex with `evaluate_xpath` on sample strings.
+- `{...}` in text is a text value template only with `expand-text="yes"` in scope (on a literal result element,
+  `xsl:expand-text="yes"`); otherwise it's output as written. Set it on the `xsl:stylesheet` if you use them throughout.
+- XML can't hold most control characters: not `&#x1;` (XML 1.0) and not `char(0x1F)` or `codepoints-to-string(1)` (FOCH0001).
+  If the source program uses one as a separator, pick a different character. In a comment, `--` isn't allowed.
 - **XSLT 4.0 features depend on the user's Saxon.** Saxon 13 supports much of 4.0 with `--allowSyntaxExtensions:on` (PE/EE) but
   not all - for example `xsl:record` and `xsl:record-type` aren't supported. If the linter accepts something and Saxon rejects
   it, believe Saxon, and say so to the user.
+- **Don't fetch the W3C specifications** (XSLT, XPath, Functions and Operators, Serialization): each is a single page of
+  megabytes, cut off long before most sections, and the 4.0 drafts are ahead of Saxon 13 - what they describe may be rejected
+  or ignored. Instead: `xpath_function` for a function's signature and options; `lint_file` for an instruction's attributes and
+  values, and the static rules; and for what an instruction or feature does, a small stylesheet run with the command from
+  `run_configuration` - Saxon's result, or its error with the code, is the answer for the user's setup.
 - Keep module-level changes small: one concern per stylesheet, and don't reformat parts of a stylesheet you weren't asked to change.
 
 ## What to tell the user

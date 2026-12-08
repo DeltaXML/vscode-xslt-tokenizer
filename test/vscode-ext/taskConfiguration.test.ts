@@ -35,6 +35,8 @@ suite('MCP tool run_configuration: the XSLT tasks, their problems and the proper
 		const text = TaskConfiguration.describe(extensionPackage(), folder, path.join(folder, 'report.xsl')).join('\n');
 		assert.match(text, /^Tasks in .*tasks\.json for report\.xsl: 1\n {2}'Quick Run' - type xslt \(SaxonJ\)\n/);
 		assert.include(text, `problem: 'sourceFile' isn't a property of a 'xslt' task`);
+		// a Saxon jar of its own - not the XSLT.tasks.saxonJar setting
+		assert.include(text, `    saxonJar: ${path.join(folder, 'saxon.jar')} - its own, not the XSLT.tasks.saxonJar setting`);
 		assert.include(text, `problem: xmlSource 'missing.xml' - no such file`);
 		assert.include(text, 'problem: parameters[0] needs a "name" and a "value"');
 		assert.include(text, 'problem: another task has the label \'Quick Run\'');

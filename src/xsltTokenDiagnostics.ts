@@ -17,7 +17,8 @@ import { ImportIndex } from './importIndex';
 import { ModulePrefixes } from './modulePrefixes';
 import { PackageScope } from './packageScope';
 import { XsltPackages } from './xsltPackages';
-import { RecordType, RecordTypes, FieldReference, EnumValueReference, ItemTypeAsRange } from './recordTypes';
+import { RecordType, RecordTypes, FieldReference, EnumValueReference, ItemTypeAsRange, OptionReference } from './recordTypes';
+import { FunctionOptions } from './functionOptions';
 import { RecordExtraction } from './recordExtraction';
 import { XdocNotes, XdocTag } from './xdocNote';
 import { XdocReferences } from './xdocReferences';
@@ -38,6 +39,7 @@ import { SchXslt2Checks } from './schXslt2Checks';
 import { XSpecUsePackage } from './xspecUsePackage';
 import { SchReferences } from './schReferences';
 import { SchRequired } from './schRequired';
+import { SchXQueryContext } from './schXQueryContext';
 import { DcpValueAttributes } from './dcpValueAttributes';
 import { DcpParameters } from './dcpParameters';
 import { XSpecSchematron } from './xspecSchematron';
@@ -637,6 +639,8 @@ export class XsltTokenDiagnostics {
 		let innerXmlnsName: string | null = null;
 		let xsltPrefixesToURIs = new Map<string, XSLTnamespaces>();
 		let isXMLDeclaration = false;
+		// XML 1.1 allows character references to control characters, e.g. &#x1;
+		const isXML11 = document.lineCount > 0 && /^\s*<\?xml\s+version\s*=\s*["']1\.1["']/.test(document.lineAt(0).text);
 		let dtdStarted = false;
 		let dtdEnded = false;
 		// the entities the DOCTYPE declares - null if it has declarations that can't be seen
@@ -712,6 +716,8 @@ export class XsltTokenDiagnostics {
 		XsltTokenDiagnostics.xspecXPath40 = docType === DocumentTypes.XSPEC && XsltTokenDiagnostics.isXSpecXPath40(document.getText());
 		XsltTokenDiagnostics.schXPath40 = docType === DocumentTypes.SCH && XsltTokenDiagnostics.schQueryBinding(document.getText()) === 'xslt4';
 		XsltTokenDiagnostics.xpath31 = docType === DocumentTypes.XPath && !XPathVersion.isXPath40(document);
+		// 'Find Nodes' query file with XSLT patterns chosen: each expression is checked as a pattern, as an XSLT match is
+		const isQueryPattern = docType === DocumentTypes.XPath && XPathVersion.isQueryFile(document) && XPathVersion.getQueryFileMode() === 'pattern';
 
 		if (languageConfig.isVersion4) {
 			schemaQuery = new SchemaQuery(XSLTConfiguration.schemaData4);
@@ -1114,6 +1120,18 @@ export class XsltTokenDiagnostics {
 						if (functionContent && !functionContent.hasContent && elementStack.length > 0 && elementStack[elementStack.length - 1].symbolName === 'xsl:function' && token.startCharacter > -1 &&
 							XsltTokenDiagnostics.getTextForToken(lineNumber, token, document).trim().length !== 0) {
 							functionContent.hasContent = true;
+						}
+						if ((docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) && elementStack.length > 0 && token.length === 1) {
+							// a '{' that isn't followed by XPath: expand-text is off - but the text after it looks like a
+							// text value template with a variable reference or a lookup, e.g. {$name} or {?key}
+							const nextToken = allTokens[index + 1];
+							const isTvt = !!nextToken && nextToken.tokenType < XsltTokenDiagnostics.xsltStartTokenNumber;
+							const rest = document.lineAt(lineNumber).text.substring(token.startCharacter);
+							if (!isTvt && /^\{\s*[$?][\p{L}_][^{}<]*\}/u.test(rest)) {
+								token['error'] = ErrorType.TextLooksLikeTvt;
+								token['value'] = rest.substring(0, rest.indexOf('}') + 1);
+								problemTokens.push(token);
+							}
 						}
 						if (elementStack.length === 0 && token.startCharacter > -1) {
 							const tValue = XsltTokenDiagnostics.getTextForToken(lineNumber, token, document);
@@ -2007,13 +2025,16 @@ export class XsltTokenDiagnostics {
 							problemTokens.push(token);
 						} else {
 							const { error, entityName } = XsltTokenDiagnostics.validateEntityRef(XsltTokenDiagnostics.getTextForToken(lineNumber, token, document),
-								dtdEnded, inheritedPrefixes, doctypeEntities.declared);
+								dtdEnded, inheritedPrefixes, doctypeEntities.declared, isXML11);
 							if (error !== undefined) {
 								token['error'] = error;
 								token['value'] = entityName;
 								problemTokens.push(token);
 							}
 						}
+						break;
+					case XSLTokenLevelState.xmlComment:
+						XsltTokenDiagnostics.checkCommentHyphens(lineNumber, token, document, problemTokens);
 						break;
 					case XSLTokenLevelState.processingInstrValue:
 						if (isXMLDeclaration) {
@@ -2129,6 +2150,38 @@ export class XsltTokenDiagnostics {
 						operandRecord = { record: variableRecord(allTokens[operandIndex - 1]).record, isJNode: true };
 					} else if (operand) {
 						operandRecord = lookupRecords.get(operand);
+						if (!operandRecord && !isRecordStep) {
+							// a lookup chain through arrays and maps of records, e.g. $people?1?name for array(person), or
+							// $byName?*?name for map(xs:string, person) - followed by type, from the chain's first operand
+							const variableTypeText = (variableToken: BaseToken): string | undefined => {
+								const variableName = variableToken.value.substring(1);
+								const xpathVariables = xpathStack.flatMap((x) => x.variables).concat(inScopeXPathVariablesList, anonymousFunctionParamList);
+								const xpathVariable = [...xpathVariables].reverse().find((v) => v.name === variableName);
+								if (xpathVariable) {
+									const typeRange = RecordTypes.xpathVariableTypeRange(allTokens, allTokens.indexOf(xpathVariable.token));
+									return typeRange ? XsltTokenDiagnostics.textForTokenRange(document, allTokens, typeRange) : undefined;
+								}
+								const localVariable = XsltTokenDiagnostics.findLocalVariable(variableName, inScopeVariablesList, elementStack, globalVariableData);
+								if (localVariable) {
+									const declaration = localVariable.token;
+									return RecordTypes.attributeOfElementAt(documentText, document.offsetAt(new vscode.Position(declaration.line, declaration.startCharacter)), 'as');
+								}
+								return globalVariableTypes.get(variableName);
+							};
+							const operandType = (operandIndex: number) => {
+								const first = allTokens[operandIndex];
+								if (first?.tokenType === TokenLevelState.variable) {
+									return variableTypeText(first);
+								}
+								const call = RecordTypes.functionCallAt(allTokens, operandIndex);
+								return call ? globalInstructionData.concat(importedInstructionData).find((g) => g.type === GlobalInstructionType.Function && g.name === call.name && XslLexer.functionArityMatches(g, call.arity))?.returnType : undefined;
+							};
+							const chainType = RecordTypes.lookupChainType(allTokens, operandIndex, operandType, itemTypeDeclarations);
+							const chainRecord = chainType ? RecordTypes.resolve(chainType, itemTypeDeclarations) : undefined;
+							if (chainRecord) {
+								operandRecord = { record: chainRecord, isJNode: false };
+							}
+						}
 					}
 					const record = operandRecord?.record;
 					if (record && isRecordStep && !operandRecord!.isJNode) {
@@ -2725,7 +2778,7 @@ export class XsltTokenDiagnostics {
 							// an entry without ':' must be a map, to merge - so one that's only a string or number literal is a
 							// type error (XPTY0004 in Saxon), e.g. a ',' typed for ':' in map { 'a', 'one' }. Not in a pattern,
 							// where it's an XSLT 4.0 type pattern's record test, e.g. match="{'id', 'name'}"
-							const inPattern = !!XsltTokenDiagnostics.patternAttributes.get(tagElementName)?.includes(currentAttName);
+							const inPattern = isQueryPattern || !!XsltTokenDiagnostics.patternAttributes.get(tagElementName)?.includes(currentAttName);
 							if (entryEnded && !isXPathError && !inPattern && !latestStackItem.followsError && prevToken && !prevToken.error &&
 								(prevToken.tokenType === TokenLevelState.string || prevToken.tokenType === TokenLevelState.number)) {
 								let prevIndex = index - 1;
@@ -2817,7 +2870,10 @@ export class XsltTokenDiagnostics {
 								XsltTokenDiagnostics.enclosingTypeName(xpathStack) === 'element' && XsltTokenDiagnostics.kindTestPart(allTokens, index) === 'type') {
 								// a nillable element's type annotation, e.g. element(item, xs:untyped?)
 							} else if (tv === '?') {
-								if (isXMLToken || prevToken.value === '.' || prevToken.tokenType === TokenLevelState.variable || prevToken.tokenType === TokenLevelState.comment || prevToken.tokenType === TokenLevelState.mapNameLookup) {
+								// the key of a lookup before it, an integer or (XPath 4.0) a string literal, e.g. $data?1?name or $m?'a b'?c
+								const isLookupKey = (prevToken.tokenType === TokenLevelState.number || prevToken.tokenType === TokenLevelState.string) &&
+									allTokens[index - 2]?.value === '?' && allTokens[index - 2]?.tokenType === TokenLevelState.operator;
+								if (isXMLToken || isLookupKey || prevToken.value === '.' || prevToken.tokenType === TokenLevelState.variable || prevToken.tokenType === TokenLevelState.comment || prevToken.tokenType === TokenLevelState.mapNameLookup) {
 									// don't check
 								} else if (prevToken.tokenType === TokenLevelState.operator) {
 									if (prevToken.charType === CharLevelState.sep) {
@@ -3434,6 +3490,7 @@ export class XsltTokenDiagnostics {
 							problemTokens.push(token);
 						} else if (XsltTokenDiagnostics.validateNumber(token.value)) {
 							XsltTokenDiagnostics.checkTokenIsExpected(prevToken, token, problemTokens);
+							XsltTokenDiagnostics.checkCodepointArgument(token, prevToken, allTokens[index - 2], allTokens[index + 1], problemTokens);
 						} else {
 							token.error = ErrorType.XPathNumber;
 							problemTokens.push(token);
@@ -3535,7 +3592,7 @@ export class XsltTokenDiagnostics {
 						if (token.error) {
 							problemTokens.push(token);
 						} else {
-							const { error, entityName } = XsltTokenDiagnostics.validateEntityRef(token.value, dtdEnded, inheritedPrefixes, doctypeEntities.declared);
+							const { error, entityName } = XsltTokenDiagnostics.validateEntityRef(token.value, dtdEnded, inheritedPrefixes, doctypeEntities.declared, isXML11);
 							if (error !== undefined) {
 								token['error'] = error;
 								token['value'] = entityName;
@@ -3693,6 +3750,10 @@ export class XsltTokenDiagnostics {
 			XsltTokenDiagnostics.checkDocumentationNotes(document, itemTypeDeclarations, problemTokens);
 			XsltTokenDiagnostics.checkNoteReferences(document, globalInstructionData.concat(importedInstructionData), problemTokens);
 		}
+		if (isQueryPattern) {
+			// the query file's tokens are those of one expression (see XPathSemanticTokensProvider.expressionTokens)
+			XsltTokenDiagnostics.checkPatternTokens(allTokens.filter((t) => t.tokenType !== TokenLevelState.comment), problemTokens);
+		}
 		if (docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) {
 			XsltTokenDiagnostics.checkApplyTemplatesModes(document, problemTokens);
 			XsltTokenDiagnostics.checkModesApplied(document, globalInstructionData, importedInstructionData, problemTokens);
@@ -3710,6 +3771,16 @@ export class XsltTokenDiagnostics {
 				const error = duplicate.handled ? ErrorType.MapEntryKeyDuplicateHandled : ErrorType.MapEntryKeyDuplicate;
 				problemTokens.push({ line: position.line, startCharacter: position.character, length: duplicate.key.length, value: duplicate.key, tokenType: 0, error });
 			});
+		}
+		// the options maps of built-in functions, e.g. parse-json($json, map { 'liberal': true() }), and system-property() names -
+		// in any XSLT version. Saxon reports an option it doesn't recognize only with syntax extensions: for XSLT 4.0, or item types
+		{
+			const xpathTokens = allTokens.filter((t) => t.tokenType < XsltTokenDiagnostics.xsltStartTokenNumber);
+			RecordTypes.optionReferences = [];
+			RecordTypes.checkOptionArguments(xpathTokens, XsltTokenDiagnostics.isXPath40(docType) || hasItemTypes, problemTokens);
+			XsltTokenDiagnostics.checkSystemPropertyNames(xpathTokens, RecordTypes.xsltPrefix(documentText), problemTokens);
+			XsltTokenDiagnostics.optionReferences.set(document.uri.toString(), RecordTypes.optionReferences);
+			RecordTypes.optionReferences = [];
 		}
 		// record and enumeration types - before XSLT 4.0 too, when item types are available
 		if (XsltTokenDiagnostics.isXPath40(docType) || hasItemTypes) {
@@ -3793,6 +3864,8 @@ export class XsltTokenDiagnostics {
 			allDiagnostics.push(...SchReferences.problems(document));
 			// the attributes ISO Schematron requires that elements are missing, e.g. a rule's context
 			allDiagnostics.push(...SchRequired.problems(document));
+			// with an XQuery query binding, a rule context that's a relative path: selects from the document node only
+			allDiagnostics.push(...SchXQueryContext.problems(document));
 		}
 		if (docType === DocumentTypes.DCP) {
 			// an element with none of literalValue, parameterRef and xpath, or more than one
@@ -4370,7 +4443,57 @@ export class XsltTokenDiagnostics {
 	// - any well-formed name when the DOCTYPE has declarations that can't be seen (declaredEntities null): in an
 	// external DTD, or one a parameter entity reference brings in. The error, if any: an invalid name, or one that's
 	// not declared
-	private static validateEntityRef(entityName: string, dtdEnded: boolean, inheritedPrefixes: string[], declaredEntities: Set<string> | null) {
+	// the only argument of char() or codepoints-to-string(), as an integer literal, e.g. char(0x1F): it must be a
+	// codepoint of an XML character, or the call fails at run time (FOCH0001)
+	private static checkCodepointArgument(token: BaseToken, prevToken: BaseToken | null | undefined, fnToken: BaseToken | undefined, nextToken: BaseToken | undefined, problemTokens: BaseToken[]) {
+		if (prevToken?.value !== '(' || nextToken?.value !== ')' || fnToken?.tokenType !== TokenLevelState.function) {
+			return;
+		}
+		const fnName = fnToken.value.startsWith('fn:') ? fnToken.value.substring(3) : fnToken.value;
+		if (fnName !== 'char' && fnName !== 'codepoints-to-string') {
+			return;
+		}
+		const digits = token.value.replace(/_/g, '');
+		let codepoint: number;
+		if (/^0[xX][0-9a-fA-F]+$/.test(digits)) {
+			codepoint = parseInt(digits.substring(2), 16);
+		} else if (/^0[bB][01]+$/.test(digits)) {
+			codepoint = parseInt(digits.substring(2), 2);
+		} else if (/^[0-9]+$/.test(digits)) {
+			codepoint = parseInt(digits, 10);
+		} else {
+			return;
+		}
+		if (!XsltTokenDiagnostics.isXMLChar(codepoint, false)) {
+			token.error = ErrorType.CodepointNotXMLChar;
+			token.value = fnName + '(' + token.value + ')';
+			problemTokens.push(token);
+		}
+	}
+
+	// a comment's line (a multi-line comment has a token per line): '--' isn't allowed within it, nor a '-' just before its '-->'
+	private static checkCommentHyphens(lineNumber: number, token: BaseToken, document: vscode.TextDocument, problemTokens: BaseToken[]) {
+		const text = XsltTokenDiagnostics.getTextForToken(lineNumber, token, document);
+		const start = text.startsWith('<!--') ? 4 : 0;
+		const end = text.endsWith('-->') && text.length - 3 >= start ? text.length - 3 : text.length;
+		const body = text.substring(start, end);
+		let at = body.indexOf('--');
+		if (at < 0 && end < text.length && body.endsWith('-')) {
+			at = body.length - 1;
+		}
+		if (at > -1) {
+			problemTokens.push({ line: token.line, startCharacter: token.startCharacter + start + at, length: 2, value: '--', tokenType: token.tokenType, error: ErrorType.CommentDoubleHyphen });
+		}
+	}
+
+	// a character XML allows: as a character reference, XML 1.1 allows control characters too (all but #x0)
+	public static isXMLChar(codepoint: number, isXML11: boolean) {
+		return (codepoint >= 0x20 && codepoint <= 0xD7FF) || codepoint === 0x9 || codepoint === 0xA || codepoint === 0xD ||
+			(codepoint >= 0xE000 && codepoint <= 0xFFFD) || (codepoint >= 0x10000 && codepoint <= 0x10FFFF) ||
+			(isXML11 && codepoint >= 0x1 && codepoint <= 0x1F);
+	}
+
+	private static validateEntityRef(entityName: string, dtdEnded: boolean, inheritedPrefixes: string[], declaredEntities: Set<string> | null, isXML11: boolean) {
 		let error: ErrorType | undefined;
 		if (entityName.length > 2 && entityName.endsWith(';')) {
 			entityName = entityName.substring(1, entityName.length - 1);
@@ -4382,6 +4505,12 @@ export class XsltTokenDiagnostics {
 					validNumber = /^#[0-9]+$/.test(entityName);
 				}
 				error = validNumber ? undefined : ErrorType.EntityName;
+				if (validNumber) {
+					const codepoint = parseInt(entityName.charAt(1).toLowerCase() === 'x' ? entityName.substring(2) : entityName.substring(1), entityName.charAt(1).toLowerCase() === 'x' ? 16 : 10);
+					if (!XsltTokenDiagnostics.isXMLChar(codepoint, isXML11)) {
+						error = ErrorType.CharRefNotXMLChar;
+					}
+				}
 			} else if (XsltTokenDiagnostics.validateName(entityName, ValidationType.Name, DocumentTypes.Other, inheritedPrefixes) !== NameValidationError.None) {
 				error = ErrorType.EntityName;
 			} else if (XsltTokenDiagnostics.xmlChars.indexOf(entityName) > -1 || (dtdEnded && (declaredEntities === null || declaredEntities.has(entityName)))) {
@@ -5612,6 +5741,44 @@ export class XsltTokenDiagnostics {
 				case ErrorType.EntityNotDeclaredNoDoctype:
 					msg = `XML: Entity '${tokenValue}' is not declared - only lt, gt, amp, quot and apos are predefined: declare others in a DOCTYPE, or use a character reference, e.g. &#160;`;
 					break;
+				case ErrorType.CharRefNotXMLChar:
+					msg = `XML: Character reference '&${tokenValue};' is to a character that isn't allowed in XML`;
+					break;
+				case ErrorType.CommentDoubleHyphen:
+					msg = `XML: '--' is not allowed inside a comment`;
+					break;
+				case ErrorType.CodepointNotXMLChar:
+					msg = `XPath: ${tokenValue} fails at run time (FOCH0001): the codepoint isn't an XML 1.0 character - unless the processor is set up for XML 1.1`;
+					severity = vscode.DiagnosticSeverity.Warning;
+					break;
+				case ErrorType.OptionUnknown:
+				case ErrorType.OptionUnknownIgnored: {
+					const [option, functionName] = tokenValue.split(RecordTypes.valueSeparator);
+					const isError = token.error === ErrorType.OptionUnknown;
+					msg = `XPath: '${option}' is not an option of ${functionName}() - ` + (isError ? 'Saxon raises XPTY0004 for an option it doesn\'t recognize' :
+						'Saxon ignores it, but raises XPTY0004 for it with syntax extensions on, as for XSLT 4.0');
+					severity = isError ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+					errCode = DiagnosticCode.recordFieldUnknown;
+					break;
+				}
+				case ErrorType.OptionValueUnknown: {
+					const [value, functionName, option, values, code] = tokenValue.split(RecordTypes.valueSeparator);
+					msg = `XPath: '${value}' is not a value of the ${functionName}() option '${option}' (${code}) - it may be: ${values}`;
+					break;
+				}
+				case ErrorType.OptionValueType: {
+					const [option, functionName, optionType] = tokenValue.split(RecordTypes.valueSeparator);
+					msg = `XPath: The value of the ${functionName}() option '${option}' must be of type ${optionType} (XPTY0004)`;
+					break;
+				}
+				case ErrorType.SystemPropertyUnknown:
+					msg = `XPath: '${tokenValue}' is not a system property in the XSLT namespace - system-property() returns an empty string for it`;
+					severity = vscode.DiagnosticSeverity.Warning;
+					break;
+				case ErrorType.TextLooksLikeTvt:
+					msg = `XSLT: '${tokenValue}' is output as written: expand-text is off here - for a text value template, add expand-text="yes" to an xsl: element, or xsl:expand-text="yes" to a literal result element`;
+					severity = vscode.DiagnosticSeverity.Information;
+					break;
 				case ErrorType.MultiRoot:
 					msg = 'XML: More than one root element';
 					break;
@@ -6755,9 +6922,6 @@ export class XsltTokenDiagnostics {
 		// the tokens' document offsets, in document order - for a binary search for the first token of each pattern
 		const offsets = xpathTokens.map((t) => document.offsetAt(new vscode.Position(t.line, t.startCharacter)));
 		ranges.forEach(([start, end]) => {
-			// for each open bracket, whether 'or' and ',' are allowed within it
-			const allowed: boolean[] = [];
-			let previous: BaseToken | undefined;
 			let low = 0;
 			let high = offsets.length;
 			while (low < high) {
@@ -6772,21 +6936,30 @@ export class XsltTokenDiagnostics {
 			for (let i = low; i < offsets.length && offsets[i] < end; i++) {
 				patternTokens.push(xpathTokens[i]);
 			}
-			patternTokens.forEach((t) => {
-				const isOpen = t.charType === CharLevelState.lB || t.charType === CharLevelState.lPr || t.charType === CharLevelState.lBr;
-				const isClose = t.charType === CharLevelState.rB || t.charType === CharLevelState.rPr || t.charType === CharLevelState.rBr;
-				if (isOpen) {
-					const isCallOrType = t.charType !== CharLevelState.lB || (!!previous && (previous.tokenType === TokenLevelState.function ||
-						previous.tokenType === TokenLevelState.nodeType || previous.tokenType === TokenLevelState.simpleType));
-					allowed.push(isCallOrType);
-				} else if (isClose) {
-					allowed.pop();
-				} else if (!t.error && !allowed.includes(true) && ((t.tokenType === TokenLevelState.operator && XsltTokenDiagnostics.patternOperators.includes(t.value)) ||
-					(t.charType === CharLevelState.sep && t.value === ','))) {
-					problemTokens.push({ ...t, error: ErrorType.PatternOperator });
-				}
-				previous = t;
-			});
+			XsltTokenDiagnostics.checkPatternTokens(patternTokens, problemTokens);
+		});
+	}
+
+	// a pattern's tokens, without comments: 'or', 'and', 'eq' and ',' outside a predicate, a function call's arguments or
+	// a type's parentheses (see checkPatternOperators)
+	private static checkPatternTokens(patternTokens: BaseToken[], problemTokens: BaseToken[]) {
+		// for each open bracket, whether 'or' and ',' are allowed within it
+		const allowed: boolean[] = [];
+		let previous: BaseToken | undefined;
+		patternTokens.forEach((t) => {
+			const isOpen = t.charType === CharLevelState.lB || t.charType === CharLevelState.lPr || t.charType === CharLevelState.lBr;
+			const isClose = t.charType === CharLevelState.rB || t.charType === CharLevelState.rPr || t.charType === CharLevelState.rBr;
+			if (isOpen) {
+				const isCallOrType = t.charType !== CharLevelState.lB || (!!previous && (previous.tokenType === TokenLevelState.function ||
+					previous.tokenType === TokenLevelState.nodeType || previous.tokenType === TokenLevelState.simpleType));
+				allowed.push(isCallOrType);
+			} else if (isClose) {
+				allowed.pop();
+			} else if (!t.error && !allowed.includes(true) && ((t.tokenType === TokenLevelState.operator && XsltTokenDiagnostics.patternOperators.includes(t.value)) ||
+				(t.charType === CharLevelState.sep && t.value === ','))) {
+				problemTokens.push({ ...t, error: ErrorType.PatternOperator });
+			}
+			previous = t;
 		});
 	}
 
@@ -7490,6 +7663,27 @@ export class XsltTokenDiagnostics {
 	public static readonly recordFieldReferences = new Map<string, FieldReference[]>();
 	// XPath 4.0 enumeration types: the string literals that are enumeration values, for each document
 	public static readonly enumValueReferences = new Map<string, EnumValueReference[]>();
+	// the keys of built-in functions' options maps, and system-property() names, for each document - for hover
+	public static readonly optionReferences = new Map<string, OptionReference[]>();
+
+	// each string literal that's the argument of system-property(), e.g. system-property('xsl:version'): a name in the XSLT
+	// namespace that isn't a system property is reported, as the function returns '' for it
+	private static checkSystemPropertyNames(tokens: BaseToken[], xsltPrefix: string, problemTokens: BaseToken[]) {
+		tokens.forEach((token, index) => {
+			if (token.tokenType !== TokenLevelState.string || tokens[index - 1]?.charType !== CharLevelState.lB || tokens[index + 1]?.charType !== CharLevelState.rB ||
+				tokens[index - 2]?.tokenType !== TokenLevelState.function || !FunctionOptions.isSystemPropertyFunction(tokens[index - 2].value)) {
+				return;
+			}
+			const literal = RecordTypes.decodeReferences(token.value).text;
+			const name = /^(['"])(.*)\1$/.exec(literal)?.[2].trim();
+			const found = name ? FunctionOptions.systemProperty(name, xsltPrefix) : undefined;
+			if (found?.property) {
+				RecordTypes.optionReferences.push({ token, markdown: FunctionOptions.systemPropertyMarkdown(name!, found.property) });
+			} else if (found?.unknown) {
+				problemTokens.push({ ...token, error: ErrorType.SystemPropertyUnknown, value: name! });
+			}
+		});
+	}
 	// the 'as' attributes of the xsl:item-type declarations, for each document
 	public static readonly itemTypeAsRanges = new Map<string, ItemTypeAsRange[]>();
 
@@ -7497,7 +7691,7 @@ export class XsltTokenDiagnostics {
 	// which would have this one's references until it's checked
 	public static forgetDocument(uri: vscode.Uri) {
 		const key = uri.toString();
-		[XsltTokenDiagnostics.recordFixes, XsltTokenDiagnostics.recordFieldReferences, XsltTokenDiagnostics.enumValueReferences, XsltTokenDiagnostics.itemTypeAsRanges]
+		[XsltTokenDiagnostics.recordFixes, XsltTokenDiagnostics.recordFieldReferences, XsltTokenDiagnostics.enumValueReferences, XsltTokenDiagnostics.itemTypeAsRanges, XsltTokenDiagnostics.optionReferences]
 			.forEach((byDocument: Map<string, unknown>) => byDocument.delete(key));
 	}
 

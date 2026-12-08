@@ -21,18 +21,19 @@ import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
 import { XPathFunctionDetails } from './xpathFunctionDetails';
 import { SchemaQuery } from './schemaQuery';
 import { XSLTSnippets, Snippet } from './xsltSnippets';
-import { XMLSnippets } from './xmlSnippets';
 import { XsltSymbolProvider, XsltPackage } from './xsltSymbolProvider';
 import { XsltPackages } from './xsltPackages';
 import { XSLTConfiguration } from './languageConfigurations';
 import { SaxonTaskProvider } from './saxonTaskProvider';
 import { XMLDocumentFormattingProvider } from './xmlDocumentFormattingProvider';
 import { RecordField, RecordType, RecordTypes, TemplateParamType } from './recordTypes';
+import { FunctionOptions } from './functionOptions';
 import { XdocNotes } from './xdocNote';
 import { PackageScope } from './packageScope';
 import { ItemTypeSupport } from './itemTypeSupport';
 import { FixedNamespaces } from './fixedNamespaces';
 import { XPathVersion } from './xpathVersion';
+import { XmlCompletions } from './xmlCompletions';
 
 enum TagType {
 	XSLTstart,
@@ -1429,12 +1430,10 @@ export class XsltTokenCompletions {
 			const fn = globals.find((g) => g.type === GlobalInstructionType.Function && g.name === functionCall.name && XslLexer.functionArityMatches(g, functionCall.arity));
 			return fn?.returnType ? RecordTypes.resolve(fn.returnType, itemTypes) : undefined;
 		}
-		if (operand?.tokenType === TokenLevelState.variable) {
-			// a JNode type for a record, e.g. jnode(*, point), is for either '/' or '?' - a record type only for '?', or jtree($c)/
-			const recordFor = (typeText: string) => (isJtree ? undefined : RecordTypes.resolveJNode(typeText, itemTypes)) ??
-				(isChildStep && !isJtree ? undefined : RecordTypes.resolve(typeText, itemTypes));
-			const name = operand.value.substring(1);
-			// a variable declared in the XPath expression, e.g. let $p as person := ..., or function($p as person) - the innermost one
+		// the declared type of a variable - one declared in the XPath expression, e.g. let $p as person := ..., or
+		// function($p as person), the innermost one, else an XSLT variable or parameter - undefined if it has none
+		const variableType = (variableToken: BaseToken): string | undefined => {
+			const name = variableToken.value.substring(1);
 			const xpathVariables = xpathStack.flatMap((x) => x.variables).concat(inScopeXPathVariablesList);
 			const xpathVariable = [...xpathVariables].reverse().find((v) => v.name === name);
 			if (xpathVariable) {
@@ -1444,7 +1443,7 @@ export class XsltTokenCompletions {
 				}
 				const first = allTokens[typeRange[0]];
 				const last = allTokens[typeRange[1]];
-				return recordFor(document.getText(new vscode.Range(first.line, first.startCharacter, last.line, last.startCharacter + last.length)));
+				return document.getText(new vscode.Range(first.line, first.startCharacter, last.line, last.startCharacter + last.length));
 			}
 			const findIn = (list: VariableData[]) => [...list].reverse().find((v) => v.name === name);
 			let localVariable = findIn(inScopeVariablesList);
@@ -1453,22 +1452,62 @@ export class XsltTokenCompletions {
 					localVariable = findIn(elementStack[i].variables);
 				}
 			}
-			let declaredType: string | undefined;
 			if (localVariable) {
 				const token = localVariable.token;
-				declaredType = RecordTypes.attributeOfElementAt(document.getText(), document.offsetAt(new vscode.Position(token.line, token.startCharacter)), 'as');
-			} else {
-				declaredType = globals.find((g) => (g.type === GlobalInstructionType.Variable || g.type === GlobalInstructionType.Parameter) && g.name === name)?.declaredType;
+				return RecordTypes.attributeOfElementAt(document.getText(), document.offsetAt(new vscode.Position(token.line, token.startCharacter)), 'as');
 			}
+			return globals.find((g) => (g.type === GlobalInstructionType.Variable || g.type === GlobalInstructionType.Parameter) && g.name === name)?.declaredType;
+		};
+		if (operand?.tokenType === TokenLevelState.variable) {
+			// a JNode type for a record, e.g. jnode(*, point), is for either '/' or '?' - a record type only for '?', or jtree($c)/
+			const recordFor = (typeText: string) => (isJtree ? undefined : RecordTypes.resolveJNode(typeText, itemTypes)) ??
+				(isChildStep && !isJtree ? undefined : RecordTypes.resolve(typeText, itemTypes));
+			const declaredType = variableType(operand);
 			return declaredType ? recordFor(declaredType) : undefined;
-		} else if ((operand?.tokenType === TokenLevelState.mapNameLookup && allTokens[lookupIndex - 2]?.value === '?') ||
-			(operand?.tokenType === TokenLevelState.nodeNameTest && allTokens[lookupIndex - 2]?.value === '/')) {
-			// e.g. $p?address? or jtree($p)/address/ for record(address as record(...))
+		}
+		if (operand?.tokenType === TokenLevelState.nodeNameTest && allTokens[lookupIndex - 2]?.value === '/') {
+			// e.g. jtree($p)/address/ for record(address as record(...))
 			const record = XsltTokenCompletions.lookupRecordType(document, allTokens, lookupIndex - 2, inScopeXPathVariablesList, xpathStack, inScopeVariablesList, elementStack, globalVariableData, globalInstructionData, importedInstructionData);
 			const field = record?.fields.find((f) => f.name === operand.value);
 			return field ? RecordTypes.fieldRecord(field, itemTypes) : undefined;
 		}
+		if (!isChildStep && operand) {
+			// a lookup chain, e.g. $p?address? for record(address as record(...)), $people?1? for array(person), or
+			// $byName?*? for map(xs:string, person) - followed by type, from the chain's first operand: a variable, or a call
+			// of a user-defined function
+			const operandType = (operandIndex: number) => {
+				const first = allTokens[operandIndex];
+				if (first?.tokenType === TokenLevelState.variable) {
+					return variableType(first);
+				}
+				const call = RecordTypes.functionCallAt(allTokens, operandIndex);
+				return call ? globals.find((g) => g.type === GlobalInstructionType.Function && g.name === call.name && XslLexer.functionArityMatches(g, call.arity))?.returnType : undefined;
+			};
+			const chainType = RecordTypes.lookupChainType(allTokens, lookupIndex - 1, operandType, itemTypes);
+			return chainType ? RecordTypes.resolve(chainType, itemTypes) : undefined;
+		}
 		return undefined;
+	}
+
+	// within the string literal argument of system-property(), e.g. system-property('|'): the system properties in the
+	// XSLT namespace, with the document's prefix for it - undefined if it's not such a position
+	public static getSystemPropertyCompletions(document: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] | undefined {
+		const before = document.lineAt(position.line).text.substring(0, position.character);
+		const match = /\bsystem-property\(\s*(['"])([^'"]*)$/.exec(before);
+		if (!match) {
+			return undefined;
+		}
+		const prefix = RecordTypes.xsltPrefix(document.getText()) || 'xsl';
+		const range = new vscode.Range(position.translate(0, -match[2].length), position);
+		return FunctionOptions.systemProperties.map((property, index) => {
+			const name = `${prefix}:${property.name}`;
+			const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Constant);
+			item.range = range;
+			item.detail = 'system property';
+			item.documentation = new vscode.MarkdownString(FunctionOptions.systemPropertyMarkdown(name, property));
+			item.sortText = String(index).padStart(4, '0');
+			return item;
+		});
 	}
 
 	// XPath 4.0: at the start of a new entry in a map constructor, e.g. after '{' or ',', the fields of the record type
@@ -1502,9 +1541,9 @@ export class XsltTokenCompletions {
 		const firstOffset = document.offsetAt(new vscode.Position(allTokens[first].line, allTokens[first].startCharacter));
 		const selectElementStart = document.getText().lastIndexOf('<', firstOffset);
 		const isSelectElement = XsltTokenDiagnostics.xsltPatternOf(/^<xsl:select(?:\s[^<>]*)?>\s*$/, document).test(document.getText().substring(selectElementStart, firstOffset));
-		if (attributeName !== 'select' && !isSelectElement) {
-			return undefined;
-		}
+		// the options of a built-in function, e.g. parse-json($json, {, are completed in any XPath expression - a record
+		// type only in a select
+		const isSelect = attributeName === 'select' || isSelectElement;
 		let xpathTokens = allTokens.slice(first, last);
 		let xpathCursor = cursorIndex - first;
 		const cursorToken = allTokens[cursorIndex];
@@ -1520,9 +1559,15 @@ export class XsltTokenCompletions {
 			return undefined;
 		}
 		const text = document.getText();
-		const attributeOffset = isSelectElement ? selectElementStart + 1 : document.offsetAt(new vscode.Position(attributeNameToken!.line, attributeNameToken!.startCharacter));
 		const globals = globalInstructionData.concat(importedInstructionData);
 		const itemTypes = XsltTokenCompletions.itemTypeDeclarations(globalInstructionData, importedInstructionData);
+		// a built-in function's options argument, e.g. parse-json($json, { or serialize($x, map { 'method': 'json', |
+		const optionsArgument = RecordTypes.callArgument(xpathTokens, entryPosition.outerStart);
+		const optionsRecord = optionsArgument ? FunctionOptions.record(optionsArgument.name, optionsArgument.position + (RecordTypes.hasArrowOperand(xpathTokens, entryPosition.outerStart) ? 1 : 0), optionsArgument.keyword) : undefined;
+		if (!isSelect && !optionsRecord) {
+			return undefined;
+		}
+		const attributeOffset = isSelectElement ? selectElementStart + 1 : attributeNameToken ? document.offsetAt(new vscode.Position(attributeNameToken.line, attributeNameToken.startCharacter)) : firstOffset;
 		let declaredType: string | undefined;
 		const beforeMap = xpathTokens[entryPosition.outerStart - 1];
 		const letTypeRange = beforeMap?.value === ':=' ? RecordTypes.letBindingTypeRange(xpathTokens, entryPosition.outerStart - 1) : undefined;
@@ -1543,10 +1588,11 @@ export class XsltTokenCompletions {
 			const argument = RecordTypes.callArgument(xpathTokens, entryPosition.outerStart);
 			declaredType = argument ? XsltTokenDiagnostics.parameterType(globals, GlobalInstructionType.Function, argument.name, argument.arity, argument.position, argument.keyword) : undefined;
 		}
-		let record = declaredType ? RecordTypes.resolve(declaredType, itemTypes) : undefined;
+		let record = optionsRecord ?? (declaredType ? RecordTypes.resolve(declaredType, itemTypes) : undefined);
 		for (const key of entryPosition.keyPath) {
 			const field = record?.fields.find((f) => f.name === key);
-			record = field ? RecordTypes.fieldRecord(field, itemTypes) : undefined;
+			// an option whose value is another function's options, e.g. transform's serialization-params
+			record = field?.option ? FunctionOptions.nestedRecord(field.option) : field ? RecordTypes.fieldRecord(field, itemTypes) : undefined;
 		}
 		if (!record) {
 			return undefined;
@@ -1571,7 +1617,7 @@ export class XsltTokenCompletions {
 		// an empty map constructor: the whole map, with a placeholder for each value
 		const wholeMaps: vscode.CompletionItem[] = [];
 		const isEmptyMap = xpathTokens[xpathCursor - 1]?.charType === CharLevelState.lBr && xpathTokens[xpathCursor]?.charType === CharLevelState.rBr;
-		if (isEmptyMap && record.fields.length > 0) {
+		if (isEmptyMap && record.fields.length > 0 && !record.optionsOf) {
 			const hasOptional = record.fields.some((field) => field.optional);
 			[false, true].filter((allFields) => !allFields || hasOptional).forEach((allFields) => {
 				const tabStop = { next: 1 };
@@ -1586,7 +1632,8 @@ export class XsltTokenCompletions {
 				wholeMaps.push(item);
 			});
 		}
-		const documentation = XsltTokenCompletions.fieldDocumentation(document, record, globalInstructionData, importedInstructionData);
+		const recordDocumentation = XsltTokenCompletions.fieldDocumentation(document, record, globalInstructionData, importedInstructionData);
+		const documentation = (field: RecordField) => field.option ? new vscode.MarkdownString(FunctionOptions.markdown(field.option.functionName, field.option)) : recordDocumentation(field);
 		return wholeMaps.concat(record.fields.filter((field) => !entryPosition.usedKeys.includes(field.name)).map((field, index) => {
 			const item = new vscode.CompletionItem(`${quote}${field.name}${quote}`, vscode.CompletionItemKind.Field);
 			const key = `${quote}${field.name.replace(/[$}\\]/g, '\\$&')}${quote}`;
@@ -1594,7 +1641,7 @@ export class XsltTokenCompletions {
 			if (stringRange) {
 				item.range = stringRange;
 			}
-			item.detail = (field.type ?? 'item()*') + (field.optional ? ' (optional)' : '');
+			item.detail = (field.type ?? 'item()*') + (field.option ? (field.option.since === '4.0' ? ' - XPath 4.0' : field.option.since === 'Saxon' ? ' - Saxon' : '') : field.optional ? ' (optional)' : '');
 			item.documentation = documentation(field);
 			// required fields first, in declaration order
 			item.sortText = (field.optional ? '1' : '0') + String(index).padStart(4, '0');
@@ -2372,19 +2419,29 @@ export class XsltTokenCompletions {
 			return completions;
 		}
 		let previous: BaseToken | undefined;
+		let previousIndex = -1;
 		for (const t of allTokens) {
 			if (tokenEnd(t) > wordStart) {
 				break;
 			}
 			previous = t;
+			previousIndex++;
 		}
 		// only whitespace between the operand and the word - not e.g. the end of the attribute value
 		const isOperatorPosition = !!previous && previous.tokenType < XsltTokenCompletions.xsltStartTokenNumber &&
 			XsltTokenCompletions.isValueCompletingToken(previous) && /^\s+$/.test(text.substring(tokenEnd(previous), wordStart));
+		if (isOperatorPosition && XsltTokenCompletions.closesIfCondition(allTokens, previousIndex)) {
+			// after the condition of an 'if', e.g. 'if (empty(@a)) |', only 'then' - a braced 'if' in XPath 4.0 has '{' instead
+			const item = new vscode.CompletionItem('then', vscode.CompletionItemKind.Keyword);
+			item.insertText = 'then ';
+			item.range = range;
+			return [item];
+		}
 		if (isOperatorPosition) {
 			const keywords = completions.filter((item) => item.kind === vscode.CompletionItemKind.Keyword);
 			const labels = keywords.map((item) => (typeof item.label === 'string' ? item.label : item.label.label).trim());
-			XsltTokenCompletions.operatorKeywords.concat(isVersion4 ? XsltTokenCompletions.operatorKeywords40 : []).forEach((keyword) => {
+			const elseKeyword = XsltTokenCompletions.isElseAllowed(allTokens, previousIndex, isVersion4) ? ['else'] : [];
+			elseKeyword.concat(XsltTokenCompletions.operatorKeywords, isVersion4 ? XsltTokenCompletions.operatorKeywords40 : []).forEach((keyword) => {
 				if (!labels.includes(keyword)) {
 					const item = new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword);
 					item.insertText = keyword + ' ';
@@ -2424,7 +2481,83 @@ export class XsltTokenCompletions {
 		return completions.concat(snippets);
 	}
 
-	public static readonly xdmTraceSnippetLabel = 'xdm:trace(…, label) - pretty-printed trace';
+	// the token at index is the ')' that closes the condition of an 'if', e.g. the last ')' of 'if (empty(@a))'
+	private static closesIfCondition(allTokens: BaseToken[], index: number) {
+		if (index < 0 || allTokens[index].tokenType !== TokenLevelState.operator || allTokens[index].charType !== CharLevelState.rB) {
+			return false;
+		}
+		let depth = 0;
+		for (let i = index; i > -1; i--) {
+			const t = allTokens[i];
+			if (t.tokenType !== TokenLevelState.operator) {
+				continue;
+			}
+			if (t.charType === CharLevelState.rB) {
+				depth++;
+			} else if (t.charType === CharLevelState.lB && --depth === 0) {
+				const before = allTokens[i - 1];
+				return before?.tokenType === TokenLevelState.complexExpression && before.value === 'if';
+			}
+		}
+		return false;
+	}
+
+	// 'else' may follow the token at index: it ends an operand in the 'then' branch of an 'if' without its 'else' - e.g.
+	// 'if (a) then 1 |', not within brackets opened in the branch - or, in XPath 4.0, it closes the braces of a braced 'if',
+	// e.g. 'if (a) { 1 } |'
+	private static isElseAllowed(allTokens: BaseToken[], index: number, isVersion4: boolean) {
+		const isOperator = (t: BaseToken, ...charTypes: CharLevelState[]) => t.tokenType === TokenLevelState.operator && charTypes.includes(<CharLevelState>t.charType);
+		if (isOperator(allTokens[index], CharLevelState.rBr)) {
+			if (!isVersion4) {
+				return false;
+			}
+			let braceDepth = 0;
+			for (let i = index; i > -1; i--) {
+				const t = allTokens[i];
+				if (t.tokenType >= XsltTokenCompletions.xsltStartTokenNumber) {
+					return false;
+				}
+				if (isOperator(t, CharLevelState.rBr)) {
+					braceDepth++;
+				} else if (isOperator(t, CharLevelState.lBr) && --braceDepth === 0) {
+					return XsltTokenCompletions.closesIfCondition(allTokens, i - 1);
+				}
+			}
+			return false;
+		}
+		let depth = 0;
+		// the 'else' of each nested 'if' passed, still to be matched with its 'then'
+		let elses = 0;
+		for (let i = index; i > -1; i--) {
+			const t = allTokens[i];
+			if (t.tokenType >= XsltTokenCompletions.xsltStartTokenNumber) {
+				return false;
+			}
+			if (isOperator(t, CharLevelState.rB, CharLevelState.rBr, CharLevelState.rPr)) {
+				depth++;
+			} else if (isOperator(t, CharLevelState.lB, CharLevelState.lBr, CharLevelState.lPr)) {
+				if (--depth < 0) {
+					// within brackets opened before any 'then'
+					return false;
+				}
+			} else if (depth === 0 && isOperator(t, CharLevelState.sep) && t.value === ',') {
+				// the 'then' branch is a single expression: a ',' ends it
+				return false;
+			} else if (depth === 0 && t.tokenType === TokenLevelState.complexExpression) {
+				if (t.value === 'else') {
+					elses++;
+				} else if (t.value === 'then') {
+					if (elses === 0) {
+						return true;
+					}
+					elses--;
+				}
+			}
+		}
+		return false;
+	}
+
+	public static readonly xdmTraceSnippetLabel ='xdm:trace(…, label) - pretty-printed trace';
 
 	// XSpec: an x:param for each parameter not already passed, for an element name after '<' in an x:call - of the template it
 	// calls, by name, or of the function, in order, with its type - undefined if it's not such a position. With the prefix
@@ -3156,7 +3289,8 @@ export class XsltTokenCompletions {
 
 	private static getXSLTTagCompletions(document: vscode.TextDocument, docType: DocumentTypes, languageConfig: LanguageConfiguration, schemaQuery: SchemaQuery | undefined, pos: vscode.Position, elementStack: ElementData[], inScopeVariablesList: VariableData[], symbolId: string) {
 		if (!schemaQuery) {
-			return XsltTokenCompletions.getXSLTSnippetCompletions(languageConfig.elementSnippets);
+			// an XML file's elements are completed by XmlCompletions
+			return [];
 		}
 		let expectedTags: [string, string][] = [];
 		let xsltParent: string | null = null;
@@ -3369,6 +3503,8 @@ export class XsltTokenCompletions {
 					newItem3.documentation = "start and close tags";
 					newItem3.insertText = new vscode.SnippetString('${1:element}>\n\t${0}\n</element>');
 					completionItems.push(newItem3);
+					// the literal result elements the stylesheet uses
+					completionItems.push(...XmlCompletions.literalElementCompletions(document, pos));
 				} else if (tagName === 'xsl:expose') {
 					useCurrent = false;
 					const newItem = new vscode.CompletionItem(tagName, vscode.CompletionItemKind.Struct);
@@ -3527,7 +3663,8 @@ export class XsltTokenCompletions {
 		let completionItems: vscode.CompletionItem[] = [];
 		snippets.forEach((snippet, index) => {
 			const label = snippet.labelDetail || snippet.group ? { label: snippet.name, detail: snippet.labelDetail ? ' ' + snippet.labelDetail : undefined, description: snippet.group } : snippet.name;
-			const newItem = new vscode.CompletionItem(label, vscode.CompletionItemKind.Struct);
+			// a snippet: VS Code's editor.snippetSuggestions setting places or hides it, as for other snippets
+			const newItem = new vscode.CompletionItem(label, vscode.CompletionItemKind.Snippet);
 			newItem.insertText = new vscode.SnippetString(snippet.body);
 			newItem.documentation = new vscode.MarkdownString(snippet.description);
 			if (keepOrder) {
@@ -3541,7 +3678,8 @@ export class XsltTokenCompletions {
 
 	private static getXSLTAttributeCompletions(schemaQuery: SchemaQuery | undefined, pos: vscode.Position, xsltParent: string, existingAttrs: string[], document?: vscode.TextDocument) {
 		if (!schemaQuery) {
-			return this.getXSLTSnippetCompletions(XMLSnippets.generalAttributes);
+			// an XML file's attributes are completed by XmlCompletions
+			return [];
 		}
 		let expectedAttributes: string[] = [];
 
@@ -3574,6 +3712,10 @@ export class XsltTokenCompletions {
 			const newItem = new vscode.CompletionItem('literal-attribute', vscode.CompletionItemKind.Reference);
 			newItem.insertText = new vscode.SnippetString(attributeDec);
 			completionItems.push(newItem);
+			if (document && xsltParent !== '') {
+				// the attributes other literal result elements with the name have
+				completionItems.push(...XmlCompletions.literalAttributeCompletions(document, pos, xsltParent, existingAttrs));
+			}
 		}
 
 		return completionItems.concat(xmlnsCompletions);

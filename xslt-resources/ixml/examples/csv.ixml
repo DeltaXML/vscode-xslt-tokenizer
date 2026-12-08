@@ -1,0 +1,8 @@
+{ Comma-separated values: a row on each line, each ending with a line end (#a).
+  ++ repeats with a separator: field++-"," is one or more fields, separated by commas.
+  A quoted field may have commas in it, and "" for a quote. }
+csv: (row, -#a)+.
+row: field++-",".
+field: quoted; plain.
+-plain: ~[","; '"'; #a]*.
+-quoted: -'"', (~['"']; -'"', '"')*, -'"'.

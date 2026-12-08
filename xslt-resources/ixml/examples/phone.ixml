@@ -1,0 +1,11 @@
+{ Phone numbers written in different ways, all made the same.
+  Nd is the Unicode class of decimal digits - in any script.
+  A - on a rule only leaves out its element: what it matched is kept, as text. To leave out the
+  text, mark the characters themselves: here the separators and brackets, so the national
+  attribute has only the digits. }
+numbers: number++-#a, -#a?.
+number: (country, separator)?, national.
+@country: -"+", [Nd]+.
+@national: (-"(", digits, -")"; digits)++separator.
+-digits: [Nd]+.
+-separator: -[" -."].

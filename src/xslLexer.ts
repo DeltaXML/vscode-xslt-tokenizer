@@ -162,7 +162,6 @@ export interface LanguageConfiguration {
     featureNames?: string[];
     propertyNames?: string[];
     rootElementSnippets?: Snippet[];
-    elementSnippets?: Snippet[];
     isVersion4?: boolean;
     // XSLT within another language, e.g. a Schematron schema's xsl:function: the attributes of its XSLT elements that are
     // XPath expressions and attribute value templates
@@ -450,9 +449,15 @@ export class XslLexer {
                     // we're expecting the '>' at the comment end
                     if (char === '>') {
                         rc = XMLCharState.rComment;
+                        this.commentCharCount = 4;
+                    } else if (char === '-' && nextChar === '>') {
+                        // '--->': this '-' with the one before it ends the comment (the linter reports the extra '-')
+                    } else if (char === '-' && nextChar === '-') {
+                        this.commentCharCount = 2;
+                    } else {
+                        // '--' without '>' isn't allowed in a comment (the linter reports it): the comment still ends at '-->'
+                        this.commentCharCount = 1;
                     }
-                    // stop checking as '--' already encountered without '>'
-                    this.commentCharCount = 4;
                 }
                 break;
             case XMLCharState.lExclam: {

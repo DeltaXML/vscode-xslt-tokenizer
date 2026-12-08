@@ -1,0 +1,4 @@
+name,city,born
+Ada Lovelace,London,1815
+"Hopper, Grace",New York,1906
+"The ""Analytical"" Engine",,1837

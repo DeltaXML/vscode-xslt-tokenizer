@@ -79,6 +79,18 @@ class AssistantRuns {
 	}
 
 	// the command that summarises a result as text, with one of the extension's stylesheets
+	// why a run can't be described with the jar a stylesheet's task runs with - none, or not there - naming where it comes
+	// from: the task's own saxonJar, or the XSLT.tasks.saxonJar setting
+	public static jarProblem(what: string, jar: string | undefined, taskOwn: boolean): string | undefined {
+		if (!jar) {
+			return `${what}: set the "XSLT.tasks.saxonJar" setting to your Saxon jar path first.`;
+		}
+		if (!fs.existsSync(jar)) {
+			return `${what}: the Saxon jar '${jar}' doesn't exist - check ${taskOwn ? 'the saxonJar of the stylesheet\'s Quick Run task in .vscode/tasks.json' : 'the "XSLT.tasks.saxonJar" setting'}.`;
+		}
+		return undefined;
+	}
+
 	public static summaryCommand(saxonJar: string, result: string, stylesheet: string): string {
 		const extension = XSpecRunner.extensionUri?.fsPath ?? '';
 		return AssistantRuns.command(['-cp', saxonJar, 'net.sf.saxon.Transform', '-s:' + result, '-xsl:' + path.join(extension, 'xslt-resources', 'assistant', stylesheet)]);
@@ -285,16 +297,6 @@ export class ProfileConfiguration {
 		}
 		const folder = McpRoot.current();
 		const xsltPath = AssistantRuns.resolve(stylesheet);
-		const saxonJar = XSpecRunner.saxonJar(vscode.Uri.file(xsltPath));
-		if (!saxonJar) {
-			return AssistantRuns.error('Profiling: set the "XSLT.tasks.saxonJar" setting to your Saxon jar path first.');
-		}
-		if (!fs.existsSync(saxonJar)) {
-			return AssistantRuns.error(`Profiling: the Saxon jar '${saxonJar}' doesn't exist - check the "XSLT.tasks.saxonJar" setting.`);
-		}
-		if (SaxonTaskProvider.isSaxonHE(saxonJar)) {
-			return AssistantRuns.error(`Profiling uses Saxon's timing profile, a feature of Saxon PE and EE - the user's Saxon jar is Saxon-HE (${saxonJar}). It can't be profiled with it.`);
-		}
 		const folderForFiles = AssistantRuns.outputFolder('profile', xsltPath);
 		// Saxon creates the folder of the result file but not that of the profile
 		fs.mkdirSync(folderForFiles, { recursive: true });
@@ -311,10 +313,19 @@ export class ProfileConfiguration {
 		if (!quickRun.command) {
 			return AssistantRuns.error(quickRun.lines.join('\n'));
 		}
-		const { classPath, mainClass, args, missing } = quickRun.command;
+		const { classPath, mainClass, args, missing, task } = quickRun.command;
+		// the jar the stylesheet's Quick Run task runs with - its own, or the setting's
+		const saxonJar = quickRun.command.saxonJar;
+		const jarProblem = AssistantRuns.jarProblem('Profiling', saxonJar, RunConfiguration.taskSaxonJar(task, folder) !== undefined);
+		if (jarProblem) {
+			return AssistantRuns.error(jarProblem);
+		}
+		if (SaxonTaskProvider.isSaxonHE(saxonJar!)) {
+			return AssistantRuns.error(`Profiling uses Saxon's timing profile, a feature of Saxon PE and EE - the Saxon jar this stylesheet runs with is Saxon-HE (${saxonJar}). It can't be profiled with it.`);
+		}
 		const lines: string[] = [];
 		lines.push(`Profile of ${AssistantRuns.shown(quickRun.xsltFsPath)}`);
-		lines.push(await AssistantRuns.saxon(saxonJar));
+		lines.push(await AssistantRuns.saxon(saxonJar!));
 		// the Quick Run's own description - without its command, which is given below with the profile options
 		lines.push(...quickRun.lines.slice(1).filter((line) => !/^ {2}(Classpath|Command|The result file is chosen):/.test(line) && !/^ {2}The result file is chosen/.test(line)));
 		lines.push('', `This command runs the stylesheet as Quick Run does, with Saxon's timing profile, ${runs} times${runs > setting ? ` (the XSLT.tasks.profileRuns setting is ${setting}: a profile of one run is mostly the Java VM's start-up)` : ' (the XSLT.tasks.profileRuns setting)'}. ` +
@@ -324,7 +335,7 @@ export class ProfileConfiguration {
 			lines.push(`  Add a value for ${missing.join(', ')} to the command as name=value - Quick Run asks for ${missing.length === 1 ? 'it' : 'them'}`);
 		}
 		const base = path.dirname(quickRun.xsltFsPath).replace(/\\/g, '/') + '/';
-		const summary = AssistantRuns.command(['-cp', saxonJar, 'net.sf.saxon.Transform', '-it:main',
+		const summary = AssistantRuns.command(['-cp', saxonJar!, 'net.sf.saxon.Transform', '-it:main',
 			'-xsl:' + path.join(extension, 'xslt-resources', 'assistant', 'profile-summary.xsl'), 'profile=' + profile, 'base=' + base, `top=${top ?? 15}`]);
 		lines.push('', 'Then read the profile as text. The first run, the Java VM\'s warm-up, is left out and the times are the average of the others. Each line is a template, function or global variable, ranked by net time - the time in it, not in what it calls (gross includes those) - with its share of the net times, its calls, and where it is declared (the line is where its start tag ends). Add top=0 for all of them:',
 			`  ${summary}`);
@@ -346,13 +357,6 @@ export class TraceConfiguration {
 		}
 		const folder = McpRoot.current();
 		const xsltPath = AssistantRuns.resolve(stylesheet);
-		const saxonJar = XSpecRunner.saxonJar(vscode.Uri.file(xsltPath));
-		if (!saxonJar) {
-			return AssistantRuns.error('Tracing: set the "XSLT.tasks.saxonJar" setting to your Saxon jar path first.');
-		}
-		if (!fs.existsSync(saxonJar)) {
-			return AssistantRuns.error(`Tracing: the Saxon jar '${saxonJar}' doesn't exist - check the "XSLT.tasks.saxonJar" setting.`);
-		}
 		const extension = XSpecRunner.extensionUri?.fsPath ?? '';
 		const adapterJar = path.join(extension, 'xslt-resources', 'xslt-debugger', 'xslt-debugger.jar');
 		const result = path.join(AssistantRuns.outputFolder('trace', xsltPath), 'result.out');
@@ -360,11 +364,17 @@ export class TraceConfiguration {
 		if (!quickRun.command) {
 			return AssistantRuns.error(quickRun.lines.join('\n'));
 		}
-		const { classPath, args, missing } = quickRun.command;
+		const { classPath, args, missing, task } = quickRun.command;
+		// the jar the stylesheet's Quick Run task runs with - its own, or the setting's
+		const saxonJar = quickRun.command.saxonJar;
+		const jarProblem = AssistantRuns.jarProblem('Tracing', saxonJar, RunConfiguration.taskSaxonJar(task, folder) !== undefined);
+		if (jarProblem) {
+			return AssistantRuns.error(jarProblem);
+		}
 		const shownXslt = AssistantRuns.shown(quickRun.xsltFsPath);
 		const lines: string[] = [];
 		lines.push(`Trace of ${shownXslt}`);
-		lines.push(await AssistantRuns.saxon(saxonJar));
+		lines.push(await AssistantRuns.saxon(saxonJar!));
 		lines.push(...quickRun.lines.slice(1).filter((line) => !/^ {2}(Classpath|Command):/.test(line) && !/^ {2}The result file is chosen/.test(line)));
 		const java = ['-cp', [adapterJar, ...classPath].join(path.delimiter), 'com.deltaxml.xslt.debug.TraceRun'];
 		lines.push('', 'This command runs the stylesheet as Quick Run does, with logpoints: at each one, as the stylesheet runs, it prints the ' +

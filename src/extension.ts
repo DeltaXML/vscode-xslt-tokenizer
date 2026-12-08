@@ -19,6 +19,7 @@ import { SchXslt2Checks } from './schXslt2Checks';
 import { SchExpandText } from './schExpandText';
 import { SchReferences } from './schReferences';
 import { SchRequired } from './schRequired';
+import { SchXQueryContext } from './schXQueryContext';
 import { DcpValueAttributes } from './dcpValueAttributes';
 import { DcpParameters } from './dcpParameters';
 import { SchHover } from './schHover';
@@ -83,6 +84,17 @@ import { SchematronSourceMap } from './schematronSourceMap';
 import { FileSelection } from './fileSelection';
 import { XPathQuery } from './xpathQuery';
 import { EntityReferences } from './entityReferences';
+import { FunctionOptionsHover } from './functionOptionsHover';
+import { RedHatXml } from './redHatXml';
+import { XmlCompletions } from './xmlCompletions';
+import { XmlSemanticTokens } from './xmlSemanticTokens';
+import { IxmlSemanticTokens } from './ixmlSemanticTokens';
+import { IxmlDiagnostics } from './ixmlDiagnostics';
+import { IxmlNavigation } from './ixmlNavigation';
+import { IxmlHover } from './ixmlHover';
+import { IxmlBuilder } from './ixmlBuilder';
+import { IxmlEditing } from './ixmlEditing';
+import { IxmlReference } from './ixmlReference';
 import { XsltDebug, XsltDebugAdapterFactory, XsltDebugConfigurationProvider, XsltDebugExitCodes, XsltDebugOutputs, XsltDebugProblems, XsltEvaluatableExpressionProvider, XsltInlineValuesProvider } from './xsltDebug';
 import { XsltNodeRules } from './xsltNodeRules';
 import { XsltEmptySteps } from './xsltEmptySteps';
@@ -253,7 +265,7 @@ export function activate(context: vscode.ExtensionContext) {
 	const bpmnDiagnosticsCollection = vscode.languages.createDiagnosticCollection('bpmn');
 
 	// Red Hat's XML extension reports the same well-formedness problems for XML files, so ours aren't shown as well
-	const redHatXmlValidates = () => !!vscode.extensions.getExtension('redhat.vscode-xml') && vscode.workspace.getConfiguration('xml.validation').get<boolean>('enabled', true);
+	const redHatXmlValidates = () => RedHatXml.validates();
 	const xmlSymbolProvider = new XsltSymbolProvider(XMLConfiguration.configuration, xmlDiagnosticsCollection, () => !redHatXmlValidates());
 	const updateXmlDiagnostics = () => {
 		if (redHatXmlValidates()) {
@@ -523,7 +535,8 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(vscode.languages.registerCompletionItemProvider({ language: 'xspec' }, { provideCompletionItems: (document, position) => XSpecScenario.rootCompletions(document, position) }, '<'));
 	// x:like's label: the labels of the scenarios it may use
 	context.subscriptions.push(vscode.languages.registerCompletionItemProvider({ language: 'xspec' }, { provideCompletionItems: (document, position) => XSpecLike.completions(document, position) }, '"', '\''));
-	context.subscriptions.push(vscode.languages.registerCompletionItemProvider({ language: 'xml' }, xmlDefinitionProvider));
+	// an XML file: the names and values the document uses, not general snippets (see XmlCompletions)
+	XmlCompletions.activate(context);
 	context.subscriptions.push(vscode.languages.registerCompletionItemProvider({ language: 'xpath' }, xpathDefinitionProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentLinkProvider({ language: 'xslt' }, xsltLinkProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentLinkProvider({ language: 'dcp' }, dcpLinkProvider));
@@ -671,6 +684,7 @@ export function activate(context: vscode.ExtensionContext) {
 	new XPathQuery(context);
 	// entity references, e.g. &company;: completion after '&', hover, and go to the DOCTYPE's declaration
 	EntityReferences.activate(context);
+	FunctionOptionsHover.activate(context);
 	context.subscriptions.push(vscode.workspace.onDidCloseTextDocument((document) => {
 		XsltTokenDiagnostics.forgetDocument(document.uri);
 		XsltSymbolProvider.forgetDocument(document.uri);
@@ -804,7 +818,8 @@ export function activate(context: vscode.ExtensionContext) {
 	// the MCP server for AI assistants, while XSLT.mcp.enabled is on - its tools check a document as when it's open
 	const mcpSymbolProvider = (document: vscode.TextDocument) => document.languageId === 'xslt' ? xsltSymbolProvider : document.languageId === 'xspec' ? xspecSymbolProvider : document.languageId === 'sch' ? schSymbolProvider : undefined;
 	const mcpServer = new XsltMcpServer(context.secrets, {
-		problems: (document, topLevel) => mcpSymbolProvider(document)?.diagnosticsFor(document, topLevel),
+		// and an XML file's: its well-formedness, also when Red Hat's XML extension shows those problems instead (see lint_file)
+		problems: (document, topLevel) => (document.languageId === 'xml' ? xmlSymbolProvider : mcpSymbolProvider(document))?.diagnosticsFor(document, topLevel),
 		declarations: (document, topLevel) => mcpSymbolProvider(document)?.declarationsFor(document, topLevel)
 	}, context.workspaceState, context.extensionUri);
 	// the problems of the files that aren't open, in the workspace or a folder - checked as the MCP tool lint_files does
@@ -1885,6 +1900,16 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 	context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({ language: 'xspec' }, new XsltSemanticTokensProvider(XSpecConfiguration.configuration), legend));
 	context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({ language: 'bpmn' }, new XsltSemanticTokensProvider(XMLConfiguration.configuration), legend));
+	// an XML file: only its CDATA sections and namespace declarations - the rest keeps VS Code's XML grammar's colors (see XmlSemanticTokens)
+	XmlSemanticTokens.activate(context, legend);
+	// an Invisible XML grammar: from IxmlLexer's tokens, with its own legend of standard token types
+	IxmlSemanticTokens.activate(context);
+	IxmlDiagnostics.activate(context);
+	IxmlNavigation.activate(context);
+	IxmlHover.activate(context);
+	IxmlBuilder.activate(context);
+	IxmlEditing.activate(context);
+	IxmlReference.activate(context);
 
 	const xpathDiagnosticsCollection = vscode.languages.createDiagnosticCollection('xpath');
 	const xpathSemanticTokensProvider = new XPathSemanticTokensProvider(xpathDiagnosticsCollection);
@@ -2034,6 +2059,9 @@ export function activate(context: vscode.ExtensionContext) {
 	}));
 	// Schematron: quick fixes for the attributes ISO Schematron requires that an element is missing (see SchRequired)
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('sch', { provideCodeActions: (document, _range, context) => SchRequired.codeActions(document, context.diagnostics) },
+		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
+	// Schematron with an XQuery query binding: // before a rule context's relative path (see SchXQueryContext)
+	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('sch', { provideCodeActions: (document, _range, context) => SchXQueryContext.codeActions(document, context.diagnostics) },
 		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
 	// DCP: a quick fix adding literalValue to an element with none of literalValue, parameterRef and xpath (see DcpValueAttributes)
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('dcp', { provideCodeActions: (document, _range, context) => DcpValueAttributes.codeActions(document, context.diagnostics) },

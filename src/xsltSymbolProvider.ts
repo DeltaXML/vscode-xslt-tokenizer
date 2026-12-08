@@ -796,8 +796,12 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 		// console.log('pathTokens')
 		// console.log(cleanedTokens);
 		// a relative path: from the context set by the template, or by the xsl:for-each or xsl:iterate, it's in - if that gives names
-		if (XsltSymbolProvider.contextElementStack && XsltSymbolProvider.pathStart(cleanedTokens, allTokens[index]) === 'relative' && !viaVariable) {
-			const context = XsltSymbolProvider.contextPathTokens(allTokens, XsltSymbolProvider.contextElementStack, globalInstructionData, xsltVariables, xpathVariables);
+		// - or, in the 'Find Nodes' query file, by the expressions a chained one runs on the results of
+		const queryContext = XsltSymbolProvider.queryContext;
+		if ((XsltSymbolProvider.contextElementStack || queryContext) && XsltSymbolProvider.pathStart(cleanedTokens, allTokens[index]) === 'relative' && !viaVariable) {
+			const context = XsltSymbolProvider.contextElementStack ?
+				XsltSymbolProvider.contextPathTokens(allTokens, XsltSymbolProvider.contextElementStack, globalInstructionData, xsltVariables, xpathVariables) :
+				queryContext!.patterns ? { tokens: [XsltSymbolProvider.descendantToken(), ...queryContext!.tokens], hasParentAxis: queryContext!.hasParentAxis } : queryContext;
 			if (context) {
 				const inContext = XsltSymbolProvider.getExpectedForXPathLocation(cleanedTokens.concat(context.tokens), symbols, hasParentAxis || context.hasParentAxis);
 				if (inContext[0].length > 0 || inContext[1].length > 0) {
@@ -816,6 +820,43 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 
 	// the elements above the cursor, set by the completions: for the context of a relative path
 	public static contextElementStack: ElementData[] | undefined;
+
+	// 'Find Nodes with XPath': the context path of an expression of the query file indented under others, which it runs
+	// on the results of (see chainContextTokens) - set only while its completions are worked out
+	public static queryContext: { tokens: TokenWithUnion[]; hasParentAxis: boolean; patterns: boolean } | undefined;
+
+	private static descendantToken(): BaseToken {
+		return { line: 1, startCharacter: 0, length: 2, value: '//', tokenType: TokenLevelState.operator, charType: CharLevelState.dSep };
+	}
+
+	// the context path of a chain of the query file's expressions, as their tokens - outermost first, without the one at
+	// the cursor - in the order of filterPathTokens, as contextPathTokens gives an instruction's. An XPath expression's
+	// results are the next one's context; an XSLT pattern's are where the next one matches, at any depth - so patterns
+	// are joined by '//'. Undefined unless each one that's needed is a simple path
+	public static chainContextTokens(chain: BaseToken[][], globalInstructionData: GlobalInstructionData[], patterns: boolean) {
+		let result: TokenWithUnion[] = [];
+		let hasParentAxis = false;
+		for (let i = chain.length - 1; i >= 0; i--) {
+			const tokens = chain[i];
+			if (tokens.length === 0 || !XsltSymbolProvider.isSimplePath(tokens, { start: 0, end: tokens.length - 1, isPattern: patterns })) {
+				return undefined;
+			}
+			const path = XsltSymbolProvider.filterPathTokens(tokens, globalInstructionData, [], [], tokens.length - 1, []);
+			const start = XsltSymbolProvider.pathStart(path.cleanedTokens, tokens[tokens.length - 1]);
+			if (start === 'unknown' || path.viaVariable) {
+				return undefined;
+			}
+			if (patterns && result.length > 0) {
+				result.push(XsltSymbolProvider.descendantToken());
+			}
+			result = result.concat(path.cleanedTokens);
+			hasParentAxis = hasParentAxis || path.hasParentAxis;
+			if (start === 'absolute') {
+				break;
+			}
+		}
+		return { tokens: result, hasParentAxis, patterns };
+	}
 
 	// elements whose content, or whose xsl:sort, has a context other than that of the instruction above it - or none
 	private static readonly contextBreakers = ['xsl:for-each-group', 'xsl:analyze-string', 'xsl:matching-substring', 'xsl:non-matching-substring', 'xsl:merge',

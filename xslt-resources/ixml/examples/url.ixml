@@ -1,0 +1,13 @@
+{ A URL, in its parts. ? makes a part optional; ~[...] matches any character not in the set. }
+url: scheme, -"://", host, (-":", port)?, path?, (-"?", query)?, (-"#", fragment)?, -#a?.
+@scheme: letter, (letter; ["0"-"9"; "+-."])*.
+@host: ~[":/?#"; #a]+.
+@port: ["0"-"9"]+.
+path: (-"/", segment)+.
+segment: ~["/?#"; #a]*.
+query: parameter++-"&".
+parameter: name, (-"=", value)?.
+@name: ~["=&#"; #a]+.
+@value: ~["&#"; #a]*.
+@fragment: ~[#a]*.
+-letter: ["a"-"z"; "A"-"Z"].

@@ -14,6 +14,7 @@ import { McpServer, createMcpHandler, loadSkills, toNodeHandler, z } from './sdk
 import { McpRoot } from './mcpRoot';
 import { declarationKindNames, XsltMcpTools, XsltModules } from './xsltMcpTools';
 import { RunConfiguration } from './runConfiguration';
+import { XSpecRunner } from '../xspecRunner';
 import { ProfileConfiguration, TestConfiguration, TraceConfiguration, ValidationConfiguration } from './assistantRuns';
 import { OutputOrigin } from './outputOrigin';
 import { InputRules } from './inputRules';
@@ -253,7 +254,10 @@ export class XsltMcpServer {
 
 	private createServer() {
 		const version: string = vscode.extensions.getExtension('deltaxml.xslt-xpath')?.packageJSON.version ?? '0';
-		const mcp = new McpServer({ name: 'xslt-xpath', version }, { instructions: McpRoot.instructions() });
+		// a server for each request (see above), so the Saxon jar is the setting's when an assistant connects
+		const jar = XSpecRunner.saxonJar();
+		const saxon = McpRoot.saxonNote(jar, jar ? RunConfiguration.saxonEdition(jar) : undefined, jar ? RunConfiguration.saxonVersion(jar) : undefined);
+		const mcp = new McpServer({ name: 'xslt-xpath', version }, { instructions: McpRoot.instructions(saxon) });
 		const tools = this.tools;
 		const filePath = z.string().describe('The file\'s path: absolute, or relative to the project\'s folder (the first workspace folder, unless set up for another)');
 		const minSeverity = z.enum(['error', 'warning', 'info', 'hint']);
@@ -264,11 +268,15 @@ export class XsltMcpServer {
 			'that imports or includes it, directly or indirectly - instead of the one found for it, e.g. one outside the workspace, or ' +
 			'another of the stylesheets that include it. Absolute, or relative to the project\'s folder (the first workspace folder, unless set up for another)');
 		mcp.registerTool('lint_file', {
-			title: 'Lint an XSLT, XSpec or Schematron file',
+			title: 'Lint an XSLT, XSpec, Schematron, Invisible XML or XML file',
 			description: 'The problems in an XSLT module (.xsl, .xslt), XSpec file (.xspec) or Schematron schema (.sch), as the XSLT/XPath extension reports them in the ' +
 				'Problems panel - with its imports, includes and packages - whether or not the file is open in an editor. A module ' +
 				'that a top-level stylesheet imports or includes is checked with that stylesheet\'s declarations too: the one found ' +
-				'for it in the workspace, or topLevelStylesheet. Each problem is given as line:column (1-based), severity and message.',
+				'for it in the workspace, or topLevelStylesheet. Also an XML file (.xml, or another file VS Code opens as XML, e.g. .xsd): ' +
+				'its well-formedness, and - when Red Hat\'s XML extension is installed - its validation against the schema or DTD associated ' +
+				'with it, e.g. by xsi:schemaLocation, a DOCTYPE or an xml-model processing instruction; the last line says what was checked. ' +
+				'Also an Invisible XML grammar (.ixml): its syntax, and rules used but not defined, defined twice or unused. ' +
+				'Each problem is given as line:column (1-based), severity and message.',
 			inputSchema: {
 				path: filePath,
 				minSeverity: minSeverity.optional().describe('Only problems of this severity or worse - all, if not given'),
@@ -330,7 +338,8 @@ export class XsltMcpServer {
 					'such as file:), no collection(), and doc() and unparsed-text() read only files in the workspace folders. An error is given ' +
 					'with Saxon\'s code and position. Each node found is listed with its line and column in the XML file, so saxon:line-number() ' +
 					'isn\'t needed. The saxon: extension functions (e.g. saxon:parse) need Saxon-PE or Saxon-EE - not Saxon-HE, the free ' +
-					'edition: run_configuration says which edition the user has.',
+					'edition: run_configuration says which edition the user has. For more than one file - e.g. a survey of many XML files, ' +
+					'collection(), or XQuery - run Saxon yourself with the user\'s jar: run_configuration gives its path, with or without tasks.',
 				inputSchema: {
 					xpath: z.string().describe('The XPath expression, e.g. //order[@total > 100]/@id or count(//item)'),
 					path: filePath.describe('The XML file to evaluate it on, as the context item'),
