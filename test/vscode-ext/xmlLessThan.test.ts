@@ -30,6 +30,10 @@ const cases: [string, string, string[][]][] = [
 	['attribute value template', `<out a="{$a < 3}"/>`, [inAttribute('<')]],
 	['entity reference in a text value template', `<out>{$a &lt; 3}</out>`, []],
 	['text value template in a CDATA section', `<out><![CDATA[{$a < 3}]]></out>`, []],
+	// only ']]>' ends a CDATA section - a ']]' before a '<' is content
+	['CDATA section with ]] in its text', `<out><![CDATA[a[b[0]] && 1 < 2 ]]] x]]>{$a}</out><b/>`, []],
+	['CDATA section with ]] before a text value template', `<out><![CDATA[a[b[0]] < {$a}]]></out><b/>`, []],
+	['CDATA section with ]] in a text value template', `<out><![CDATA[{(1, 2)[$a[1]] < 3}]]></out><b/>`, []],
 	['unclosed text value template', `<out>{$a</out>`, [[tvtNotClosed, '$a']]],
 	['element after a text value template', `<out>{$a}<b/></out>`, []],
 ];

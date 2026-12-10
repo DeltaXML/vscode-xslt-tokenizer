@@ -575,10 +575,11 @@ export class XslLexer {
                 } else if (char === '>') {
                     this.cdataCharCount = 0;
                     rc = XMLCharState.rCdataEnd;
-                } else {
-                    // TODO: ]] not permited on its own in CDATA, show error
+                } else if (char !== ']') {
+                    // ']]' not followed by '>' is CDATA content, e.g. 'a[b[1]] < 2': continue awaiting ']]>'
+                    // (a further ']' stays in this state, for ']]]>')
                     this.cdataCharCount = 0;
-                    rc = XMLCharState.init;
+                    rc = char === '{' ? (nextChar === '{' ? XMLCharState.escTvtCdata : XMLCharState.tvtCdata) : XMLCharState.awaitingRcdata;
                 }
                 break;
             case XMLCharState.lSt:
@@ -1654,7 +1655,8 @@ export class XslLexer {
                             }
                             break;
                         case XMLCharState.rCdataEnd:
-                            this.addCharTokenToResult(tokenStartChar, 3, XSLTokenLevelState.xmlPunctuation, result, nextState);
+                            // the ']]' just before this '>' - not tokenStartChar, which is the first of a run such as ']]]>'
+                            this.addCharTokenToResult(this.lineCharCount - 3, 3, XSLTokenLevelState.xmlPunctuation, result, nextState);
                             break;
 
                     }
