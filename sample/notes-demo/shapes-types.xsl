@@ -25,6 +25,10 @@
     <xsl:item-type name="cx:colour" as="enum('red', 'green', 'blue')">
         <xsl:note format="xdoc-md">
             A fill colour - one of the colours the renderer supports.
+
+            @value red for warnings
+            @value green the default
+            @value blue for selected shapes
         </xsl:note>
     </xsl:item-type>
 

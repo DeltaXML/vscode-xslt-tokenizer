@@ -78,6 +78,7 @@ enum XsltCodeActionKind {
 	addDocumentationNote = 'Add documentation note',
 	addMissingNoteParams = 'Add missing @param',
 	addMissingNoteFields = 'Add missing @field',
+	addMissingNoteValues = 'Add missing @value',
 	addMissingNoteVariables = 'Add missing @variable',
 	excludeNote = 'Exclude with use-when="false()"',
 	convertSaxonTypeAliases = 'Convert all Saxon type aliases in the workspace to xsl:item-type...',
@@ -177,8 +178,8 @@ export class XSLTCodeActions implements vscode.CodeActionProvider {
 		this.executeRenameCommand(nameLine, itemTypeInsert.indent.length + '<xsl:item-type name="'.length, document.uri);
 	}
 
-	// XSLT 4.0: adds an @param to a documentation note for each parameter without one, or an @field for each field - as a
-	// snippet, with a placeholder for each description
+	// XSLT 4.0: adds an @param to a documentation note for each parameter without one, an @field for each field, or an
+	// @value for each enumeration value - as a snippet, with a placeholder for each description
 	private static createNoteParamsAction(document: vscode.TextDocument, diagnostic: vscode.Diagnostic, fix: { line: number, character: number, text: string }, title: string) {
 		const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
 		action.diagnostics = [diagnostic];
@@ -365,7 +366,7 @@ export class XSLTCodeActions implements vscode.CodeActionProvider {
 		const recordFixes = XsltTokenDiagnostics.recordFixes.get(document.uri.toString());
 		const addedFixes = new Set<object>();
 		context.diagnostics
-			.filter(diagnostic => diagnostic.code === DiagnosticCode.recordFieldMissing || diagnostic.code === DiagnosticCode.recordFieldUnknown || diagnostic.code === DiagnosticCode.switchCasesMissing || diagnostic.code === DiagnosticCode.noteParamsMissing || diagnostic.code === DiagnosticCode.noteFieldsMissing || diagnostic.code === DiagnosticCode.noteVariablesMissing || diagnostic.code === DiagnosticCode.noteRequiresXSLT40 || diagnostic.code === DiagnosticCode.enumValueDuplicate)
+			.filter(diagnostic => diagnostic.code === DiagnosticCode.recordFieldMissing || diagnostic.code === DiagnosticCode.recordFieldUnknown || diagnostic.code === DiagnosticCode.switchCasesMissing || diagnostic.code === DiagnosticCode.noteParamsMissing || diagnostic.code === DiagnosticCode.noteFieldsMissing || diagnostic.code === DiagnosticCode.noteValuesMissing || diagnostic.code === DiagnosticCode.noteVariablesMissing || diagnostic.code === DiagnosticCode.noteRequiresXSLT40 || diagnostic.code === DiagnosticCode.enumValueDuplicate)
 			.forEach(diagnostic => {
 				const fix = recordFixes?.get(XsltTokenDiagnostics.recordFixKey(diagnostic.range, diagnostic.message));
 				if (fix && !addedFixes.has(fix)) {
@@ -392,10 +393,11 @@ export class XSLTCodeActions implements vscode.CodeActionProvider {
 						action.edit = new vscode.WorkspaceEdit();
 						action.edit.delete(document.uri, new vscode.Range(fix.line, fix.character, fix.end!.line, fix.end!.character));
 						codeActions.push(action);
-					} else if (diagnostic.code === DiagnosticCode.noteParamsMissing || diagnostic.code === DiagnosticCode.noteFieldsMissing || diagnostic.code === DiagnosticCode.noteVariablesMissing) {
+					} else if (diagnostic.code === DiagnosticCode.noteParamsMissing || diagnostic.code === DiagnosticCode.noteFieldsMissing || diagnostic.code === DiagnosticCode.noteValuesMissing || diagnostic.code === DiagnosticCode.noteVariablesMissing) {
 						codeActions.push(XSLTCodeActions.createNoteParamsAction(document, diagnostic, fix,
 							diagnostic.code === DiagnosticCode.noteParamsMissing ? XsltCodeActionKind.addMissingNoteParams :
-							diagnostic.code === DiagnosticCode.noteFieldsMissing ? XsltCodeActionKind.addMissingNoteFields : XsltCodeActionKind.addMissingNoteVariables));
+							diagnostic.code === DiagnosticCode.noteFieldsMissing ? XsltCodeActionKind.addMissingNoteFields :
+							diagnostic.code === DiagnosticCode.noteValuesMissing ? XsltCodeActionKind.addMissingNoteValues : XsltCodeActionKind.addMissingNoteVariables));
 					} else if (diagnostic.code === DiagnosticCode.switchCasesMissing) {
 						codeActions.push(XSLTCodeActions.createSwitchCasesAction(document, diagnostic, fix, XsltCodeActionKind.addMissingSwitchCasesWithSelect, fix.text));
 						if (fix.altText !== undefined) {

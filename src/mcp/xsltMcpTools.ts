@@ -630,7 +630,13 @@ export class XsltMcpTools {
 				lines.push(`  ${field.name}${field.optional ? '?' : ''}${field.type ? ' as ' + field.type : ''}${fieldText ? ' - ' + fieldText.replace(/\s+/g, ' ') : ''}`);
 			});
 		} else if (values) {
-			lines.push(`an enumeration type, with the values: ${values.map((value) => `'${value}'`).join(', ')}`);
+			// with each value's @value text in the note of the type declaring it
+			const valueText = declaration ? XdocNotes.enumValueTexts(typeText, all.filter((global) => global.type === GlobalInstructionType.ItemType), document.getText()) : () => undefined;
+			const unique = [...new Set(values)];
+			const texts = unique.map((value) => valueText(value));
+			lines.push(texts.some((text) => !!text) ?
+				`an enumeration type, with the values:\n${unique.map((value, index) => `  '${value}'${texts[index] ? ' - ' + texts[index]!.replace(/\s+/g, ' ') : ''}`).join('\n')}` :
+				`an enumeration type, with the values: ${values.map((value) => `'${value}'`).join(', ')}`);
 		} else if (!declaration) {
 			return XsltMcpTools.text(`No item type named ${typeText} is declared in ${XsltMcpTools.shown(document.fileName)} or the modules and packages it uses${XsltMcpTools.withTopLevel(topLevel)}` +
 				(itemTypes.size > 0 ? ` - those declared are: ${[...itemTypes.keys()].join(', ')}` : ''));

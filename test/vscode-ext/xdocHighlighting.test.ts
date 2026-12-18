@@ -74,6 +74,16 @@ suite('Documentation notes: semantic tokens', () => {
 		]);
 	});
 
+	test('values after @value, one quoted', async () => {
+		assert.deepEqual(await xdocTokens(`<xsl:note format="xdoc-md">
+      @value s small
+      @value 'extra large' the largest
+    </xsl:note>`), [
+			['@value', 'xdocTag'], [' ', 'xdocText'], ['s', 'xdocParam'], [' small', 'xdocText'],
+			['@value', 'xdocTag'], [' ', 'xdocText'], [`'extra large'`, 'xdocParam'], [' the largest', 'xdocText']
+		]);
+	});
+
 	test('CDATA markers, with the text within classified', async () => {
 		assert.deepEqual(await xdocTokens(`<xsl:note format="xdoc-md"><![CDATA[Uses <b> & more.
       @param $a the first]]></xsl:note>`), [

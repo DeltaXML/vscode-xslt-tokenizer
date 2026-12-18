@@ -9,6 +9,8 @@
  * - the linter reports an @param that isn't a parameter
  * - @field name documents a field of an xsl:item-type's record type: shown in hovers of the type and of the field, with
  *   completions, checks and fixes like those of @param
+ * - @value value documents a value of an xsl:item-type's enumeration type in the same way: shown in hovers of the type,
+ *   of a value, and of a variable or field with the type, and in the completions of values
  *
  * The cursor position is marked by '¦'.
  */
@@ -226,6 +228,9 @@ suite('Documentation notes', () => {
 		assert.equal(document.getText(), stylesheet(`<xsl:item-type name="cx:size" as="enum('s', 'm')">
     <xsl:note format="xdoc-md">
       description
+
+      @value s description
+      @value m description
     </xsl:note>
   </xsl:item-type>`));
 	});
@@ -524,6 +529,108 @@ suite('Documentation notes', () => {
 		assert.include(text, 'colour as cx:colour');
 		assert.include(text, "Values: `'red'`, `'green'`\n\n---\nField of the record type: `cx:pen`");
 	});
+	// @value tags, for the values of an enumeration type
+	const sizeEnum = `enum('s', 'm', 'extra large')`;
+
+	test('add documentation note: an xsl:item-type with an enumeration type has an @value for each value', async () => {
+		const { document } = await open(stylesheet(`<xsl:item-type name="cx:size" as="${sizeEnum}"/>`));
+		await vscode.window.showTextDocument(document);
+		const position = document.positionAt(document.getText().indexOf('cx:size'));
+		const actions = new XSLTCodeActions().provideCodeActions(document, new vscode.Range(position, position), { diagnostics: [], triggerKind: vscode.CodeActionTriggerKind.Invoke, only: undefined }) ?? [];
+		const action = actions.find((a) => a.title === 'Add documentation note');
+		assert.isDefined(action);
+		assert.isTrue(await vscode.workspace.applyEdit(action!.edit!));
+		assert.equal(document.getText(), stylesheet(itemTypeNote(sizeEnum, `description\n\n      @value s description\n      @value m description\n      @value 'extra large' description`)));
+	});
+
+	test('completion: tag names for an xsl:item-type with an enumeration type', async () => {
+		assert.deepEqual(await completionLabels(stylesheet(itemTypeNote(sizeEnum, 'A size.\n      @¦'))), ['@value', '@see', '@since', '@deprecated']);
+	});
+
+	test('completion: the values that are not documented, after @value', async () => {
+		assert.deepEqual(await completionLabels(stylesheet(itemTypeNote(sizeEnum, 'A size.\n      @value s small\n      @value ¦'))), ['m', `'extra large'`]);
+	});
+
+	test('linter: all values documented, one quoted', async () => {
+		assert.deepEqual(await lint(stylesheet(itemTypeNote(sizeEnum, `A size.\n      @value s small\n      @value m medium\n      @value 'extra large' the largest`))), []);
+	});
+
+	test('linter: no message for values when the note has no @value', async () => {
+		assert.deepEqual(await lint(stylesheet(itemTypeNote(sizeEnum, 'A size.'))), []);
+	});
+
+	test('linter: an unknown, a duplicate and missing @value', async () => {
+		assert.deepEqual(await lint(stylesheet(itemTypeNote(sizeEnum, `A size.\n      @value s small\n      @value 'x l' huge\n      @value s again`))), [
+			[`XSLT: The documentation note's @value 'x l' is not a value of the enumeration type cx:size`, `'x l'`],
+			[`XSLT: The documentation note already has an @value for s`, 's'],
+			[`XSLT: The documentation note has no @value for: m, 'extra large'`, 'xsl:note']
+		]);
+	});
+
+	test('linter: the values of an item type declared as a choice of enumeration types', async () => {
+		assert.deepEqual(await lint(stylesheet(itemTypeNote(`(cx:colour | enum('none'))`, `A paint.\n      @value red\n      @value green\n      @value none no paint`))), []);
+	});
+
+	test('linter: @value for an item type that is not an enumeration type', async () => {
+		assert.deepEqual(await lint(stylesheet(itemTypeNote(sizeRecord, 'A size.\n      @value w the width'))), [
+			['XSLT: @value is for the values of an enumeration type, declared with xsl:item-type - not for the item type cx:size, which is not an enumeration type', '@value']
+		]);
+	});
+
+	test('linter: @value in the note of a function', async () => {
+		assert.deepEqual(await lint(stylesheet(noteBody('Magnitude.\n      @value c the value'))), [
+			['XSLT: @value is for the values of an enumeration type, declared with xsl:item-type - not for an xsl:function', '@value']
+		]);
+	});
+
+	test('quick fix: add missing @value after the last one', async () => {
+		const document = await vscode.workspace.openTextDocument({ content: stylesheet(itemTypeNote(sizeEnum, 'A size.\n      @value m medium\n      @since 2.0')), language: 'xslt' });
+		await vscode.window.showTextDocument(document);
+		const xslLexer = new XslLexer(XSLTConfiguration.configuration);
+		xslLexer.provideCharLevelState = true;
+		const diagnostics = XsltTokenDiagnostics.calculateDiagnostics({ ...XSLTConfiguration.configuration, isVersion4: true }, DocumentTypes.XSLT40, document, xslLexer.analyse(document.getText()), xslLexer.globalInstructionData, [], []);
+		const missing = diagnostics.find((d) => d.message.startsWith('XSLT: The documentation note has no @value'));
+		assert.isDefined(missing);
+		const actions = new XSLTCodeActions().provideCodeActions(document, missing!.range, { diagnostics, triggerKind: vscode.CodeActionTriggerKind.Invoke, only: undefined }) ?? [];
+		const fix = actions.find((a) => a.title === 'Add missing @value');
+		assert.isDefined(fix);
+		assert.isTrue(await vscode.workspace.applyEdit(fix!.edit!));
+		assert.equal(document.getText(), stylesheet(itemTypeNote(sizeEnum, `A size.\n      @value m medium\n      @value s description\n      @value 'extra large' description\n      @since 2.0`)));
+	});
+
+	const documentedColour = `<xsl:item-type name="cx:shade" as="enum('dark', 'light')">\n    <xsl:note format="xdoc-md">\n      A shade.\n\n      @value dark for **text**\n      @value light for backgrounds\n    </xsl:note>\n  </xsl:item-type>`;
+
+	test('hover: the values of an enumeration type, with their @value text', async () => {
+		const text = await enumHover(documentedColour, 'cx:shade');
+		assert.include(text, "A shade.\n\nValues:\n\n- `'dark'` — for **text**\n- `'light'` — for backgrounds\n\n---\n");
+		// not repeated with the note's other tags
+		assert.notInclude(text, '*@value*');
+	});
+
+	test('hover: the values of an item type declared as a documented enumeration type', async () => {
+		const text = await enumHover(`${documentedColour}\n  <xsl:item-type name="cx:tone" as="(cx:shade | enum('mid'))"/>`, 'cx:tone');
+		assert.include(text, "Values:\n\n- `'dark'` — for **text**\n- `'light'` — for backgrounds\n- `'mid'`");
+	});
+
+	test('hover: an enumeration value, with its @value text', async () => {
+		const text = await fieldHoverText(`${documentedColour}\n  <xsl:variable name="s" as="cx:shade" select="'li¦ght'"/>`);
+		assert.include(text, "'light'");
+		assert.include(text, 'for backgrounds\n\n---\nValue of the enumeration type: `cx:shade`');
+	});
+
+	test('hover: an enumeration value without an @value', async () => {
+		const text = await fieldHoverText(`<xsl:variable name="c" as="cx:colour" select="'re¦d'"/>`);
+		assert.include(text, 'Value of the enumeration type: `cx:colour`');
+		assert.notInclude(text, '---');
+	});
+
+	test('completion: enumeration values with their @value text', async () => {
+		const docs = await completionDocs(stylesheet(`${documentedColour}\n  <xsl:variable name="s" as="cx:shade" select="¦"/>`));
+		const entry = [...docs.entries()].find(([label]) => label.includes('light'));
+		assert.isDefined(entry, `completions: ${[...docs.keys()].join(', ')}`);
+		assert.include(entry![1], 'for backgrounds');
+	});
+
 	// before XSLT 4.0, xsl:note is an unknown XSLT element - unless it's excluded with use-when
 	const xslt30 = (body: string) => `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">\n  ${body}\n</xsl:stylesheet>`;
 	async function diagnostics30(xslt: string) {

@@ -20,7 +20,7 @@ import { XsltPackages } from './xsltPackages';
 import { RecordType, RecordTypes, FieldReference, EnumValueReference, ItemTypeAsRange, OptionReference } from './recordTypes';
 import { FunctionOptions } from './functionOptions';
 import { RecordExtraction } from './recordExtraction';
-import { XdocNotes, XdocTag } from './xdocNote';
+import { XdocNote, XdocNotes, XdocTag } from './xdocNote';
 import { XdocReferences } from './xdocReferences';
 import { SaxonTaskProvider } from './saxonTaskProvider';
 import { ItemTypeSupport } from './itemTypeSupport';
@@ -205,7 +205,9 @@ export enum DiagnosticCode {
 	// another problem with packages, with fixes in PackageScope.fixes
 	packageProblem,
 	// Schematron: a prefix not declared with sch:ns - with a quick fix in SchXslt2Checks
-	schNsPrefix
+	schNsPrefix,
+	// XSLT 4.0: a documentation note of an enumeration type without an @value for each value - with a quick fix
+	noteValuesMissing
 }
 
 export class XsltTokenDiagnostics {
@@ -3946,7 +3948,7 @@ export class XsltTokenDiagnostics {
 		const recordFixes = new Map<string, RecordFix>();
 		problemTokens.forEach((token) => {
 			if (token.recordFix) {
-				allDiagnostics.filter((d) => (d.code === DiagnosticCode.recordFieldMissing || d.code === DiagnosticCode.recordFieldUnknown || d.code === DiagnosticCode.switchCasesMissing || d.code === DiagnosticCode.noteParamsMissing || d.code === DiagnosticCode.noteFieldsMissing || d.code === DiagnosticCode.noteVariablesMissing || d.code === DiagnosticCode.noteRequiresXSLT40 || d.code === DiagnosticCode.enumValueDuplicate) && d.range.start.line === token.line && d.range.start.character === token.startCharacter)
+				allDiagnostics.filter((d) => (d.code === DiagnosticCode.recordFieldMissing || d.code === DiagnosticCode.recordFieldUnknown || d.code === DiagnosticCode.switchCasesMissing || d.code === DiagnosticCode.noteParamsMissing || d.code === DiagnosticCode.noteFieldsMissing || d.code === DiagnosticCode.noteValuesMissing || d.code === DiagnosticCode.noteVariablesMissing || d.code === DiagnosticCode.noteRequiresXSLT40 || d.code === DiagnosticCode.enumValueDuplicate) && d.range.start.line === token.line && d.range.start.character === token.startCharacter)
 					.forEach((d) => recordFixes.set(XsltTokenDiagnostics.recordFixKey(d.range, d.message), token.recordFix!));
 			}
 		});
@@ -6055,6 +6057,25 @@ export class XsltTokenDiagnostics {
 					severity = vscode.DiagnosticSeverity.Warning;
 					break;
 				}
+				case ErrorType.NoteValueDuplicate:
+					msg = `XSLT: The documentation note already has an @value for ${tokenValue}`;
+					severity = vscode.DiagnosticSeverity.Warning;
+					break;
+				case ErrorType.NoteValuesMissing:
+					msg = `XSLT: The documentation note has no @value for: ${tokenValue}`;
+					severity = vscode.DiagnosticSeverity.Information;
+					errCode = DiagnosticCode.noteValuesMissing;
+					break;
+				case ErrorType.NoteValueUnknown: {
+					const [valueLabel, typeName] = tokenValue.split(RecordTypes.valueSeparator);
+					msg = `XSLT: The documentation note's @value ${valueLabel} is not a value of the enumeration type ${typeName}`;
+					severity = vscode.DiagnosticSeverity.Warning;
+					break;
+				}
+				case ErrorType.NoteValueNotApplicable:
+					msg = `XSLT: @value is for the values of an enumeration type, declared with xsl:item-type - not for ${tokenValue}`;
+					severity = vscode.DiagnosticSeverity.Warning;
+					break;
 				case ErrorType.NoteTagNotApplicable: {
 					const [tagName, target] = tokenValue.split(RecordTypes.valueSeparator);
 					msg = `XSLT: @${tagName} is not for ${target}`;
@@ -6589,8 +6610,8 @@ export class XsltTokenDiagnostics {
 	}
 
 	// XSLT 4.0 documentation notes - an xsl:note with format="xdoc-md" - of an xsl:function, xsl:template or
-	// xsl:item-type: each @param must name one of its parameters, so an item type's note has none - and each @field one
-	// of the fields of an item type's record type
+	// xsl:item-type: each @param must name one of its parameters, so an item type's note has none - each @field one of
+	// the fields of an item type's record type, and each @value one of the values of its enumeration type
 	private static checkDocumentationNotes(document: vscode.TextDocument, itemTypes: Map<string, string>, problemTokens: BaseToken[]) {
 		const text = document.getText();
 		const noteOffsets = XdocNotes.noteOffsets(text);
@@ -6643,6 +6664,7 @@ export class XsltTokenDiagnostics {
 					duplicate: ErrorType.NoteParamDuplicate, missing: ErrorType.NoteParamsMissing, label: (name) => '$' + name, line: (name) => `@param $${name} description`
 				}, problemTokens);
 			}
+			XsltTokenDiagnostics.checkNoteValues(document, text, noteOffset, note, declaration, itemTypes, problemTokens);
 			const fieldTags = note.tags.filter((tag) => tag.name === 'field' && tag.fieldName !== undefined && tag.fieldOffset !== undefined);
 			if (fieldTags.length === 0) {
 				return;
@@ -6666,6 +6688,35 @@ export class XsltTokenDiagnostics {
 				duplicate: ErrorType.NoteFieldDuplicate, missing: ErrorType.NoteFieldsMissing, label: XdocNotes.fieldLabel, line: (name) => `@field ${XdocNotes.fieldLabel(name)} description`
 			}, problemTokens);
 		});
+	}
+
+	// the @value tags of a documentation note: each must be one of the values of an xsl:item-type's enumeration type
+	private static checkNoteValues(document: vscode.TextDocument, text: string, noteOffset: number, note: XdocNote, declaration: { name: string, offset: number }, itemTypes: Map<string, string>, problemTokens: BaseToken[]) {
+		const valueTags = note.tags.filter((tag) => tag.name === 'value' && tag.fieldName !== undefined && tag.fieldOffset !== undefined);
+		if (valueTags.length === 0) {
+			return;
+		}
+		const typeName = RecordTypes.attributeOfElementAt(text, declaration.offset + 1, 'name') ?? '';
+		const asText = RecordTypes.attributeOfElementAt(text, declaration.offset + 1, 'as') ?? '';
+		const values = declaration.name === 'xsl:item-type' ? XdocNotes.declarationEnumValues(text, declaration.offset, itemTypes) : undefined;
+		if (!values) {
+			// not an enumeration type - unless it's one that isn't recognised here, e.g. a choice with an imported type
+			if (declaration.name !== 'xsl:item-type' || !/\benum\s*\(/.test(asText)) {
+				const target = declaration.name === 'xsl:item-type' ? `the item type ${typeName}, which is not an enumeration type` : `an ${declaration.name}`;
+				valueTags.forEach((tag) => {
+					const tagPosition = document.positionAt(tag.offset);
+					problemTokens.push({ line: tagPosition.line, startCharacter: tagPosition.character, length: '@value'.length, value: target, tokenType: 0, error: ErrorType.NoteValueNotApplicable });
+				});
+			}
+			return;
+		}
+		// the value as written, with its quotes - its length in the document, which may differ from the value's, e.g. with &amp;
+		const named = valueTags.map((tag) => ({ tag, name: tag.fieldName!, offset: tag.labelOffset!, length: tag.labelEndOffset! - tag.labelOffset! }));
+		XsltTokenDiagnostics.checkNoteNames(document, text, noteOffset, named, values, {
+			unknown: (value) => ({ value: XdocNotes.valueLabel(value) + RecordTypes.valueSeparator + typeName, error: ErrorType.NoteValueUnknown }),
+			duplicate: ErrorType.NoteValueDuplicate, missing: ErrorType.NoteValuesMissing, label: XdocNotes.valueLabel,
+			line: (value) => `@value ${XdocNotes.escapeContent(XdocNotes.valueLabel(value))} description`, duplicateValue: XdocNotes.valueLabel
+		}, problemTokens);
 	}
 
 	// XSLT 4.0: a reference in a documentation note's @see, e.g. @see my:area#2, must refer to a declaration - not in a
@@ -6721,17 +6772,17 @@ export class XsltTokenDiagnostics {
 	// the parameter or field names of a note's @param or @field tags: each must be one of the names, and not a duplicate -
 	// and when there are any, the names without one are reported, with a fix that adds them after the last - of those
 	// that are required, e.g. not a global parameter with a note of its own
-	private static checkNoteNames(document: vscode.TextDocument, text: string, noteOffset: number, named: { tag: XdocTag, name: string, offset: number }[], names: string[],
-		errors: { unknown: (name: string) => { value: string, error: ErrorType }, duplicate: ErrorType, missing: ErrorType, label: (name: string) => string, line: (name: string) => string }, problemTokens: BaseToken[], required = names) {
+	private static checkNoteNames(document: vscode.TextDocument, text: string, noteOffset: number, named: { tag: XdocTag, name: string, offset: number, length?: number }[], names: string[],
+		errors: { unknown: (name: string) => { value: string, error: ErrorType }, duplicate: ErrorType, missing: ErrorType, label: (name: string) => string, line: (name: string) => string, duplicateValue?: (name: string) => string }, problemTokens: BaseToken[], required = names) {
 		const documented: string[] = [];
-		named.forEach(({ name, offset }) => {
+		named.forEach(({ name, offset, length }) => {
 			const position = document.positionAt(offset);
 			if (!names.includes(name)) {
 				const { value, error } = errors.unknown(name);
-				problemTokens.push({ line: position.line, startCharacter: position.character, length: name.length, value, tokenType: 0, error });
+				problemTokens.push({ line: position.line, startCharacter: position.character, length: length ?? name.length, value, tokenType: 0, error });
 			} else if (documented.includes(name)) {
 				// the first tag for the name is the one used, e.g. for hover
-				problemTokens.push({ line: position.line, startCharacter: position.character, length: name.length, value: name, tokenType: 0, error: errors.duplicate });
+				problemTokens.push({ line: position.line, startCharacter: position.character, length: length ?? name.length, value: errors.duplicateValue ? errors.duplicateValue(name) : name, tokenType: 0, error: errors.duplicate });
 			}
 			documented.push(name);
 		});
@@ -7698,6 +7749,12 @@ export class XsltTokenDiagnostics {
 	// the record field reference at the position, e.g. on 'r' in $c?r
 	public static recordFieldAt(document: vscode.TextDocument, position: vscode.Position): FieldReference | undefined {
 		return XsltTokenDiagnostics.recordFieldReferences.get(document.uri.toString())?.find((ref) => ref.token.line === position.line &&
+			position.character >= ref.token.startCharacter && position.character <= ref.token.startCharacter + ref.token.length);
+	}
+
+	// XPath 4.0: the string literal at the position that the linter matched to a value of an enumeration type
+	public static enumValueAt(document: vscode.TextDocument, position: vscode.Position): EnumValueReference | undefined {
+		return XsltTokenDiagnostics.enumValueReferences.get(document.uri.toString())?.find((ref) => ref.token.line === position.line &&
 			position.character >= ref.token.startCharacter && position.character <= ref.token.startCharacter + ref.token.length);
 	}
 

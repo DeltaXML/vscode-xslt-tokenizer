@@ -4,7 +4,7 @@
  * keyword), map constructor values for a record field, typed let bindings and xsl:switch cases. A value of an item type
  * is renamed for that type - also when used as another item type declared as it - but not in another item type with
  * the same value. Inline enum(...) types are identified by their values. Also for a value of an item type in an
- * imported module.
+ * imported module - and the @value tags for the value, in the documentation notes of item types.
  */
 import * as vscode from 'vscode';
 import * as fs from 'fs';
@@ -174,6 +174,62 @@ suite('Enumeration values: rename and find references', () => {
 		const locations = await new XSLTReferenceProvider().provideReferences(document, position, { includeDeclaration: true }, token()) ?? [];
 		// the declaration, 2 variables, a map constructor value, 2 arguments, a let binding and an xsl:switch case
 		assert.equal(locations.length, 8);
+		locations.forEach((location) => assert.equal(document.getText(location.range), 'red'));
+	});
+
+	// a value documented with @value tags: in the note of the item type declaring it, and of one declared as a choice
+	// including it - but not of another item type with the same value
+	const documented = content
+		.replace(`<xsl:item-type name="cx:color" as="enum('red', 'green', 'blue')"/>`, `<xsl:item-type name="cx:color" as="enum('red', 'green', 'blue')">
+    <xsl:note format="xdoc-md">
+      A color.
+      @value red for warnings
+      @value green the default
+    </xsl:note>
+  </xsl:item-type>
+  <xsl:item-type name="cx:paint" as="(cx:color | enum('none'))">
+    <xsl:note format="xdoc-md">
+      @value red as for cx:color
+    </xsl:note>
+  </xsl:item-type>`)
+		.replace(`<xsl:item-type name="cx:fruit" as="enum('red', 'apple')"/>`, `<xsl:item-type name="cx:fruit" as="enum('red', 'apple')">
+    <xsl:note format="xdoc-md">
+      @value red a red apple
+    </xsl:note>
+  </xsl:item-type>`);
+
+	test('the @value tags for the value are renamed', async () => {
+		const lines = await rename(`enum('red'`, 6, 'crimson', documented);
+		assert.include(lines, `@value crimson for warnings`);
+		assert.include(lines, `@value crimson as for cx:color`);
+		assert.include(lines, `@value red a red apple`);
+		assert.include(lines, `<xsl:variable name="c" as="cx:color" select="'crimson'"/>`);
+	});
+
+	test('from an @value tag', async () => {
+		const lines = await rename(`@value red for`, 8, 'crimson', documented);
+		assert.include(lines, `<xsl:item-type name="cx:color" as="enum('crimson', 'green', 'blue')">`);
+		assert.include(lines, `@value crimson for warnings`);
+		assert.include(lines, `<xsl:when test="'crimson'">R</xsl:when>`);
+		assert.include(lines, `@value red a red apple`);
+	});
+
+	test('from an @value tag, to a value that is quoted after @value', async () => {
+		const lines = await rename(`@value red for`, 8, `dark red`, documented);
+		assert.include(lines, `@value 'dark red' for warnings`);
+		assert.include(lines, `<xsl:variable name="c" as="cx:color" select="'dark red'"/>`);
+	});
+
+	test('from an @value tag, a value that is already a value of the type is rejected', async () => {
+		assert.include(await renameError(`@value red for`, 8, 'green', documented), 'already a value');
+	});
+
+	test('find all references, with the @value tags', async () => {
+		const document = await vscode.workspace.openTextDocument({ content: documented, language: 'xslt' });
+		const position = document.positionAt(documented.indexOf(`@value red for`) + 8);
+		const locations = await new XSLTReferenceProvider().provideReferences(document, position, { includeDeclaration: true }, token()) ?? [];
+		// as for the value without notes, and 2 @value tags
+		assert.equal(locations.length, 10);
 		locations.forEach((location) => assert.equal(document.getText(location.range), 'red'));
 	});
 

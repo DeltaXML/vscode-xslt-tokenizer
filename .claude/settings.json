@@ -169,7 +169,9 @@
       "Bash(sed 's/version=\"3.0\"/version=\"4.0\"/' brackets.xsl)",
       "Bash(sed 's/version=\"3.0\"/version=\"4.0\"/' b2.xsl)",
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Lexical < in XPath|ormat|semantic\")",
-      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Lexical < in XPath\")"
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Lexical < in XPath\")",
+      "Bash(awk 'NR>=170 && NR<=240' src/xsltTokenDiagnostics.ts)",
+      "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --run out/test/vscode-ext/xdocNotes.test.js --run out/test/vscode-ext/xdocHighlighting.test.js --run out/test/vscode-ext/renameEnumValues.test.js --run out/test/vscode-ext/renameRecordFields.test.js)"
     ],
     "additionalDirectories": [
       "/Users/phil.fearon/Documents/github/xdm-viewer/tests",

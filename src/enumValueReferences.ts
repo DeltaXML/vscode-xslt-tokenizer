@@ -2,7 +2,8 @@
  * XPath 4.0 enumeration types: find references and rename, for a value of an enumeration type - from the value in its
  * enum(...) declaration, e.g. in an xsl:item-type or an 'as' attribute, or from a string literal that the linter matched
  * to the value, e.g. select="'red'" for as="enum('red', 'green')", a function argument, a map constructor value for a
- * record field, or the test of an xsl:when in an xsl:switch.
+ * record field, or the test of an xsl:when in an xsl:switch - or from an @value tag in the documentation note of the
+ * xsl:item-type declaring the type, e.g. @value red, which is renamed with the value.
  *
  * An enumeration type declared by an xsl:item-type - directly, or as a choice including it - is identified by the item
  * type, so a value of one named type isn't renamed in another with the same value. An inline enum(...), e.g. in the 'as'
@@ -19,6 +20,7 @@ import { XsltDefinitionProvider } from './xsltDefinitionProvider';
 import { XsltTokenDiagnostics } from './xsltTokenDiagnostics';
 import { EnumValueReference, ItemTypeAsRange, RecordTypes } from './recordTypes';
 import { DocumentContext, RecordFieldReferences } from './recordFieldReferences';
+import { XdocNotes } from './xdocNote';
 
 // how a string literal is written, for an edit of its value
 interface LiteralForm {
@@ -28,6 +30,9 @@ interface LiteralForm {
 	quote: string;
 	// the quote character delimiting the XML attribute the literal is in - undefined in element content, e.g. xsl:select
 	attributeQuote?: string;
+	// for an @value tag in a documentation note, rather than a string literal: the value as written, with any quotes, e.g.
+	// 'dark red' - which is replaced with the new value, quoted if it needs to be
+	labelRange?: vscode.Range;
 }
 
 export interface EnumValueLocations {
@@ -100,6 +105,12 @@ export class EnumValueReferences {
 				declaration.enumLiterals.literals.filter((literal) => literal.value === value).forEach((literal) => add(doc, enums.allTokens, literal.token));
 				result.typeValues.push(...declaration.enumLiterals.values.filter((v) => !result.typeValues.includes(v)));
 			});
+			// the @value tags for the value, in the notes of the item types declared in the document
+			EnumValueReferences.noteTags(enums.context).filter((tag) => tag.value === value && tag.key === key).forEach((tag) => {
+				if (!result.literals.some((l) => l.location.uri.toString() === tag.form.location.uri.toString() && l.location.range.isEqual(tag.form.location.range))) {
+					result.literals.push(tag.form);
+				}
+			});
 		}
 		return result;
 	}
@@ -107,16 +118,18 @@ export class EnumValueReferences {
 	// the edit for a rename to the new name, written as the value would be in the literal at the position - e.g. it''s
 	// for the value it's, in a literal with single quotes - or why it's not valid
 	public static renameEdit(locations: EnumValueLocations, newName: string): vscode.WorkspaceEdit | string {
-		const { quote } = locations.origin;
-		// the quotes may be references, e.g. &apos; in an attribute
-		const parts = RecordTypes.decodeReferences(newName).text.split(quote + quote);
+		const { quote, labelRange } = locations.origin;
+		// the quotes may be references, e.g. &apos; in an attribute - but after an @value tag, the value is written as it is
+		const parts = labelRange ? [newName] : RecordTypes.decodeReferences(newName).text.split(quote + quote);
 		const newValue = parts.join(quote);
-		if (parts.some((part) => part.includes(quote))) {
+		if (!labelRange && parts.some((part) => part.includes(quote))) {
 			return `new value is invalid: '${newName}' - a ${quote} in the value must be doubled: ${quote}${quote}`;
 		} else if (newValue.length === 0 || /[\r\n]/.test(newValue)) {
 			return `new value is invalid: '${newName}'`;
 		} else if (newValue !== locations.value && locations.typeValues.includes(newValue)) {
 			return `'${newValue}' is already a value of the enumeration type`;
+		} else if (newValue.includes('\'') && newValue.includes('"') && locations.literals.some((literal) => literal.labelRange)) {
+			return `'${newValue}' can't be written after @value in a documentation note: it has both kinds of quote`;
 		}
 		// the attribute's quote character can only be a reference, e.g. &apos; for it's in "..." within select='...', or
 		// &quot;&quot; in &quot;...&quot; - which the lexer splits into separate tokens - so by convention, it's not written
@@ -126,7 +139,9 @@ export class EnumValueReferences {
 			return `'${newValue}' can't be written in the literal at ${where}: it's in an attribute with ${conflicts[0].attributeQuote} quotes - change them to use the other quotes`;
 		}
 		const edit = new vscode.WorkspaceEdit();
-		locations.literals.forEach((literal) => edit.replace(literal.location.uri, literal.location.range, EnumValueReferences.literalText(newValue, literal)));
+		locations.literals.forEach((literal) => literal.labelRange ?
+			edit.replace(literal.location.uri, literal.labelRange, XdocNotes.escapeContent(XdocNotes.valueLabel(newValue))) :
+			edit.replace(literal.location.uri, literal.location.range, EnumValueReferences.literalText(newValue, literal)));
 		return edit;
 	}
 
@@ -154,7 +169,40 @@ export class EnumValueReferences {
 				return result(literal.value, declaration.key, literal.token);
 			}
 		}
-		return undefined;
+		// the value after an @value tag
+		const tag = EnumValueReferences.noteTags(enums.context).find((t) => t.form.labelRange!.contains(position));
+		return tag?.key ? { value: tag.value, key: tag.key, form: tag.form } : undefined;
+	}
+
+	// the @value tags in the documentation notes of the document's xsl:item-type declarations, with the key of the type
+	// with the value - undefined if it's not a value of the item type
+	private static noteTags(context: DocumentContext): { value: string, key: string | undefined, form: LiteralForm }[] {
+		const document = context.document;
+		const text = document.getText();
+		const noteOffsets = XdocNotes.noteOffsets(text);
+		if (noteOffsets.length === 0) {
+			return [];
+		}
+		const markup = RecordTypes.blankMarkup(text);
+		const openElements = RecordTypes.openElementsAt(markup, noteOffsets);
+		const itemTypeMap = EnumValueReferences.itemTypeMap(context);
+		const result: { value: string, key: string | undefined, form: LiteralForm }[] = [];
+		noteOffsets.forEach((noteOffset, index) => {
+			const parent = openElements[index][openElements[index].length - 1];
+			const typeName = parent?.name === 'xsl:item-type' ? RecordTypes.attributeOfElementAt(text, parent.offset + 1, 'name') : undefined;
+			if (!typeName) {
+				return;
+			}
+			XdocNotes.parseNote(text, markup, noteOffset)?.tags.filter((tag) => tag.name === 'value' && tag.fieldName !== undefined && tag.fieldOffset !== undefined).forEach((tag) => {
+				const value = tag.fieldName!;
+				const source = RecordTypes.enumSource(typeName, value, itemTypeMap);
+				const itemType = source?.typeName ? context.itemTypes.find((g) => g.name === source.typeName) : undefined;
+				const key = itemType ? EnumValueReferences.namedKey(itemType.href ?? document.fileName, itemType.name) : undefined;
+				const range = (start: number, end: number) => new vscode.Range(document.positionAt(start), document.positionAt(end));
+				result.push({ value, key, form: { location: new vscode.Location(document.uri, range(tag.fieldOffset!, tag.fieldEndOffset!)), quote: '', labelRange: range(tag.labelOffset!, tag.labelEndOffset!) } });
+			});
+		});
+		return result;
 	}
 
 	// the key of the enumeration type of a reference: the item type declaring it, or the values of an inline enum(...)

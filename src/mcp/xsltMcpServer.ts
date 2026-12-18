@@ -375,7 +375,7 @@ export class XsltMcpServer {
 		mcp.registerTool('describe_type', {
 			title: 'Describe an XSLT 4.0 item type',
 			description: 'A named item type (xsl:item-type), as seen from an XSLT module: its declaration, and for a record type its fields - each with ' +
-				'its type, ? for an optional field and its @field documentation - or for an enumeration type its values. A record(...) type ' +
+				'its type, ? for an optional field and its @field documentation - or for an enumeration type its values, with their @value documentation. A record(...) type ' +
 				'written out can be given too. A module that a top-level stylesheet imports or includes sees that stylesheet\'s types too: ' +
 				'the one found for it in the workspace, or topLevelStylesheet.',
 			inputSchema: {

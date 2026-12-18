@@ -1608,7 +1608,7 @@ export class XsltTokenCompletions {
 		if (entryPosition.valueKey !== undefined) {
 			// the value of an entry, e.g. { 'colour': |
 			const field = record.fields.find((f) => f.name === entryPosition.valueKey);
-			const values = field?.type ? XsltTokenCompletions.getTypeValueCompletions(field.type, itemTypes, quote, charBefore === ':' ? ' ' : '', stringRange) : [];
+			const values = field?.type ? XsltTokenCompletions.getTypeValueCompletions(field.type, itemTypes, quote, charBefore === ':' ? ' ' : '', stringRange, XsltTokenCompletions.enumValueTexts(field.type, document, globalInstructionData, importedInstructionData)) : [];
 			return values.length > 0 ? values : undefined;
 		}
 		const leadingSpace = charBefore === ',' || charBefore === '{' ? ' ' : '';
@@ -1707,7 +1707,8 @@ export class XsltTokenCompletions {
 		const quote = cursorString ? cursorString.value.charAt(0) : XsltTokenCompletions.stringLiteralQuote(text, offset);
 		const charBefore = offset > 0 ? text.charAt(offset - 1) : '';
 		const prefix = charBefore === ',' || charBefore === '=' ? ' ' : '';
-		const items = XsltTokenCompletions.getTypeValueCompletions(declaredType, XsltTokenCompletions.itemTypeDeclarations(globalInstructionData, importedInstructionData), quote, prefix, range);
+		const items = XsltTokenCompletions.getTypeValueCompletions(declaredType, XsltTokenCompletions.itemTypeDeclarations(globalInstructionData, importedInstructionData), quote, prefix, range,
+			XsltTokenCompletions.enumValueTexts(declaredType, document, globalInstructionData, importedInstructionData));
 		// before other completions
 		items.forEach((item) => item.sortText = '!' + (item.sortText ?? ''));
 		return items.length > 0 ? { items, inString: !!cursorString } : undefined;
@@ -1720,8 +1721,9 @@ export class XsltTokenCompletions {
 	}
 
 	// the values of an enumeration type, e.g. 'red' and 'green' for enum('red', 'green'), or true() and false() for xs:boolean
-	// - a range, for a string literal the cursor is within, is replaced by the completion
-	private static getTypeValueCompletions(typeText: string, itemTypes: Map<string, string>, quote: string, prefix: string, range?: vscode.Range): vscode.CompletionItem[] {
+	// - a range, for a string literal the cursor is within, is replaced by the completion - with the text of each value's
+	// @value tag, if any, as its documentation
+	private static getTypeValueCompletions(typeText: string, itemTypes: Map<string, string>, quote: string, prefix: string, range?: vscode.Range, valueText?: (value: string) => string | undefined): vscode.CompletionItem[] {
 		const enumValues = RecordTypes.resolveEnum(typeText, itemTypes);
 		if (enumValues) {
 			return enumValues.map((value, index) => {
@@ -1733,6 +1735,10 @@ export class XsltTokenCompletions {
 				}
 				item.filterText = literal;
 				item.detail = typeText.trim();
+				const text = valueText?.(value);
+				if (text) {
+					item.documentation = new vscode.MarkdownString(text);
+				}
 				item.sortText = String(index).padStart(4, '0');
 				return item;
 			});
@@ -1882,7 +1888,7 @@ export class XsltTokenCompletions {
 	}
 
 	// XSLT 4.0: within the content of a documentation note - an xsl:note with format="xdoc-md" - the tag names after '@',
-	// and after '@param' or '@field', the names of the parameters or record fields that aren't documented yet - otherwise there are no completions -
+	// and after '@param', '@field' or '@value', the names of the parameters, record fields or enumeration values that aren't documented yet - otherwise there are no completions -
 	// undefined if the position isn't within a documentation note
 	public static getNoteCompletions(document: vscode.TextDocument, position: vscode.Position, globals: GlobalInstructionData[] = []): vscode.CompletionItem[] | undefined {
 		const text = document.getText();
@@ -1950,6 +1956,24 @@ export class XsltTokenCompletions {
 				return item;
 			});
 		}
+		// after @value, the values of an xsl:item-type's enumeration type - quoted if they're not NCNames
+		const value = /@value\s+((?:'[^']*|"[^"]*|[\w.-]*))$/.exec(lineBefore);
+		if (value) {
+			if (declaration?.name !== 'xsl:item-type') {
+				return [];
+			}
+			const note = XdocNotes.parseNote(text, markup, noteStart);
+			const documented = (note?.tags ?? []).filter((tag) => tag.name === 'value').map((tag) => tag.fieldName);
+			const range = new vscode.Range(position.translate(0, -value[1].length), position);
+			return (XdocNotes.declarationEnumValues(text, declaration.offset) ?? []).filter((v) => !documented.includes(v)).map((v, index) => {
+				const label = XdocNotes.valueLabel(v);
+				const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.EnumMember);
+				item.insertText = `${XdocNotes.escapeContent(label)} `;
+				item.range = range;
+				item.sortText = String(index).padStart(4, '0');
+				return item;
+			});
+		}
 		// after @see, or in a code span, references to the declarations, e.g. my:area#2
 		const see = /^\s*@see[ \t]+((?:template[ \t]+)?[^\s`]*)$/.exec(lineBefore);
 		const codeSpan = see ? null : /(?<!`)`(?!`)([^`]*)$/.exec(lineBefore);
@@ -1970,15 +1994,17 @@ export class XsltTokenCompletions {
 		const tag = /@([\w-]*)$/.exec(lineBefore);
 		if (tag) {
 			const range = new vscode.Range(position.translate(0, -tag[1].length), position);
-			return XdocNotes.tagNamesFor(declaration?.name).map((name, index) => {
+			// for an xsl:item-type, @field for a record type and @value for an enumeration type
+			const itemTypeKind = declaration?.name === 'xsl:item-type' ? XdocNotes.itemTypeKind(text, declaration.offset) : undefined;
+			return XdocNotes.tagNamesFor(declaration?.name, itemTypeKind).map((name, index) => {
 				const item = new vscode.CompletionItem('@' + name, vscode.CompletionItemKind.Keyword);
 				item.insertText = name + ' ';
 				item.filterText = name;
 				item.range = range;
 				item.detail = XdocNotes.tagDescriptions[name];
 				item.sortText = String(index).padStart(4, '0');
-				if (name === 'param' || name === 'variable' || name === 'field' || name === 'see') {
-					// then the parameter, variable or field names - or for @see, the declarations
+				if (name === 'param' || name === 'variable' || name === 'field' || name === 'value' || name === 'see') {
+					// then the parameter, variable or field names, or the values - or for @see, the declarations
 					item.command = { command: 'editor.action.triggerSuggest', title: `${name} names` };
 				}
 				return item;
@@ -2098,7 +2124,7 @@ export class XsltTokenCompletions {
 		const prefix = valueSoFar.trimEnd().endsWith(',') && !valueSoFar.endsWith(' ') ? ' ' : '';
 		const itemTypes = XsltTokenCompletions.itemTypeDeclarations(globalInstructionData, importedInstructionData);
 		const enumValues = RecordTypes.resolveEnum(declaredType, itemTypes) ?? [];
-		const items = XsltTokenCompletions.getTypeValueCompletions(declaredType, itemTypes, quote, prefix, range)
+		const items = XsltTokenCompletions.getTypeValueCompletions(declaredType, itemTypes, quote, prefix, range, XsltTokenCompletions.enumValueTexts(declaredType, document, globalInstructionData, importedInstructionData))
 			.filter((item, index) => !used.includes(enumValues[index]));
 		return items.length > 0 ? items : undefined;
 	}
@@ -2130,7 +2156,7 @@ export class XsltTokenCompletions {
 		}
 		// the quote that isn't the attribute's delimiter - an apostrophe in xsl:select content
 		const quote = stringQuote ?? (emptySelect[2] === '\'' ? '"' : '\'');
-		const values = typeText ? XsltTokenCompletions.getTypeValueCompletions(typeText, itemTypes, quote, '', range) : [];
+		const values = typeText ? XsltTokenCompletions.getTypeValueCompletions(typeText, itemTypes, quote, '', range, XsltTokenCompletions.enumValueTexts(typeText, document, globalInstructionData, importedInstructionData)) : [];
 		return values.length > 0 ? values : undefined;
 	}
 
@@ -2830,6 +2856,13 @@ export class XsltTokenCompletions {
 	private static templateParamTypes(globalInstructionData: GlobalInstructionData[], importedInstructionData: GlobalInstructionData[]): TemplateParamType {
 		const globals = globalInstructionData.concat(importedInstructionData);
 		return (templateName, paramName) => XsltTokenDiagnostics.parameterType(globals, GlobalInstructionType.Template, templateName, undefined, -1, paramName);
+	}
+
+	// XSLT 4.0: the text of the @value tag of each value of an enumeration type, in the documentation note of the named
+	// item type declaring it (see XdocNotes.enumValueTexts)
+	private static enumValueTexts(typeText: string, document: vscode.TextDocument, globalInstructionData: GlobalInstructionData[], importedInstructionData: GlobalInstructionData[]): (value: string) => string | undefined {
+		const itemTypes = globalInstructionData.concat(importedInstructionData).filter((g) => g.type === GlobalInstructionType.ItemType);
+		return itemTypes.length === 0 ? () => undefined : XdocNotes.enumValueTexts(typeText, itemTypes, document.getText());
 	}
 
 	private static itemTypeDeclarations(globalInstructionData: GlobalInstructionData[], importedInstructionData: GlobalInstructionData[]) {

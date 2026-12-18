@@ -67,9 +67,18 @@ export class XSLTHoverProvider implements HoverProvider {
 			const fieldText = /^record\s*\(/.test(record.name) ? undefined : XdocNotes.recordFieldTexts(record.name, itemTypes, document.getText())(field.name);
 			// the values of a field with an enumeration type
 			const enumValues = field.type ? RecordTypes.resolveEnum(field.type, XSLTHoverProvider.itemTypeMap(itemTypes)) : undefined;
-			const details = [fieldText, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues) : undefined].filter((part) => !!part).join('\n\n');
+			const details = [fieldText, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues, XdocNotes.enumValueTexts(field.type!, itemTypes, document.getText())) : undefined].filter((part) => !!part).join('\n\n');
 			markdown.appendMarkdown(`${details ? details + '\n\n---\n' : ''}${field.optional ? 'Optional field' : 'Field'} of the record type: \`${record.name}\``);
 			return new Hover(markdown);
+		}
+		// XPath 4.0: a string literal that's a value of an enumeration type, e.g. 'red' in select="'red'" - with the text of
+		// its @value tag, in the documentation note of the item type declaring it
+		const enumReference = XsltTokenDiagnostics.enumValueAt(document, position);
+		if (enumReference) {
+			const itemTypes = await this.itemTypeGlobals(document, token);
+			const valueText = XdocNotes.enumValueTexts(enumReference.type, itemTypes, document.getText())(enumReference.value);
+			const typeName = RecordTypes.enumSource(enumReference.type, enumReference.value, XSLTHoverProvider.itemTypeMap(itemTypes))?.typeName ?? RecordTypes.decodeReferences(enumReference.type).text.trim();
+			return this.createHover(XSLTHoverProvider.enumLiteral(enumReference.value), `${valueText ? valueText + '\n\n---\n' : ''}Value of the enumeration type: \`${typeName}\``);
 		}
 		// XSLT 4.0: a reference in a documentation note, e.g. @see my:area#2 - null if it refers to nothing
 		const noteHover = await this.findNoteReferenceHover(document, position, token);
@@ -223,7 +232,7 @@ export class XSLTHoverProvider implements HoverProvider {
 			const declaration = param ? XSpecGlobalParams.declaration(param) : undefined;
 			if (param && declaration) {
 				const itemTypes = globalInstructionData.concat(allImportedGlobals).filter((g) => g.type === GlobalInstructionType.ItemType);
-				return this.globalVariableHover(declaration.text, declaration.tagStart, param.href, itemTypes);
+				return this.globalVariableHover(declaration.text, declaration.tagStart, param.href, itemTypes, document.getText());
 			}
 		}
 		const text = document.getText();
@@ -317,7 +326,7 @@ export class XSLTHoverProvider implements HoverProvider {
 		const markup = RecordTypes.blankMarkup(text);
 		const target = XdocReferences.resolve(reference, globals, text, markup, reference.inOverride ? PackageScope.overriddenBy(text, globals) : [])[0];
 		if (target?.paramOffset !== undefined) {
-			return this.localParamHover(text, markup, target.paramOffset, itemTypes) ?? null;
+			return this.localParamHover(text, markup, target.paramOffset, itemTypes, document.getText()) ?? null;
 		} else if (!target) {
 			// a built-in function, e.g. fn:sum#1
 			const builtinName = reference.name.startsWith('fn:') ? reference.name.substring(3) : reference.name;
@@ -341,7 +350,7 @@ export class XSLTHoverProvider implements HoverProvider {
 					return null;
 				}
 				const tagStart = moduleText.lastIndexOf('<', XdocNotes.offsetAt(moduleText, global.token.line, global.token.startCharacter));
-				return tagStart > -1 ? this.globalVariableHover(moduleText, tagStart, global.href, itemTypes) : null;
+				return tagStart > -1 ? this.globalVariableHover(moduleText, tagStart, global.href, itemTypes, document.getText()) : null;
 			}
 		}
 	}
@@ -416,13 +425,14 @@ export class XSLTHoverProvider implements HoverProvider {
 		const href = declarationDocument === document ? undefined : declarationDocument.fileName;
 		const itemTypes = globalInstructionData.concat(allImportedGlobals).filter((g) => g.type === GlobalInstructionType.ItemType);
 		if (XdocNotes.isGlobal(markup, tagStart)) {
-			return this.globalVariableHover(text, tagStart, href, itemTypes);
+			return this.globalVariableHover(text, tagStart, href, itemTypes, document.getText());
 		}
-		return element === 'xsl:param' ? this.localParamHover(text, markup, tagStart, itemTypes) : undefined;
+		return element === 'xsl:param' ? this.localParamHover(text, markup, tagStart, itemTypes, document.getText()) : undefined;
 	}
 
 	// for the xsl:param of a function or template at tagStart, its type and the text of its @param tag
-	private localParamHover(text: string, markup: string, tagStart: number, itemTypes: GlobalInstructionData[]) {
+	// documentText: the text of the hovered document, in which the item types without an href are declared
+	private localParamHover(text: string, markup: string, tagStart: number, itemTypes: GlobalInstructionData[], documentText: string) {
 		const ancestors = RecordTypes.openElements(markup, tagStart);
 		const parent = ancestors[ancestors.length - 1];
 		const parentName = parent && (parent.name === 'xsl:function' || parent.name === 'xsl:template') ? RecordTypes.attributeOfElementAt(text, parent.offset + 1, 'name') : undefined;
@@ -434,20 +444,20 @@ export class XSLTHoverProvider implements HoverProvider {
 		const note = XdocNotes.forDeclaration(text, parent.offset, markup);
 		const paramText = note ? XdocNotes.paramText(note, name) : undefined;
 		const enumValues = asText ? RecordTypes.resolveEnum(asText, XSLTHoverProvider.itemTypeMap(itemTypes)) : undefined;
-		const details = [paramText, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues) : undefined].filter((part) => !!part).join('\n\n');
+		const details = [paramText, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues, XdocNotes.enumValueTexts(asText!, itemTypes, documentText)) : undefined].filter((part) => !!part).join('\n\n');
 		const kind = parent.name === 'xsl:function' ? 'function' : 'template';
 		return this.createHover(`$${name}${asText ? ' as ' + asText : ''}`, `${details ? details + '\n\n---\n' : ''}Parameter of the ${kind}: \`${parentName}\``);
 	}
 
 	// a global xsl:param or xsl:variable: its declared type, its documentation - its own note, or its @param or @variable
 	// in the module note - and for an enumeration type, its values - with the module declaring it (href), if it's another
-	private globalVariableHover(text: string, tagStart: number, href: string | undefined, itemTypes: GlobalInstructionData[]) {
+	private globalVariableHover(text: string, tagStart: number, href: string | undefined, itemTypes: GlobalInstructionData[], documentText: string) {
 		const isParam = text.startsWith(RecordTypes.xsltTag(text, 'param'), tagStart);
 		const name = RecordTypes.attributeOfElementAt(text, tagStart + 1, 'name') ?? '';
 		const asText = RecordTypes.attributeOfElementAt(text, tagStart + 1, 'as');
 		const documentation = XdocNotes.globalDocumentation(text, tagStart);
 		const enumValues = asText ? RecordTypes.resolveEnum(asText, XSLTHoverProvider.itemTypeMap(itemTypes)) : undefined;
-		const details = [documentation, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues) : undefined].filter((part) => !!part).join('\n\n');
+		const details = [documentation, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues, XdocNotes.enumValueTexts(asText!, itemTypes, documentText)) : undefined].filter((part) => !!part).join('\n\n');
 		const kind = isParam ? 'Global parameter' : 'Global variable';
 		const description = href ? `${kind}, declared in ${path.basename(href)}` : `${kind}, declared in this stylesheet`;
 		return this.createHover(`$${name}${asText ? ' as ' + asText : ''}`, details ? `${details}\n\n---\n${description}` : description);
@@ -595,24 +605,37 @@ export class XSLTHoverProvider implements HoverProvider {
 	private itemTypeHover(document: TextDocument, itemType: GlobalInstructionData, itemTypes: GlobalInstructionData[]) {
 		const note = XSLTHoverProvider.declarationNote(document, itemType);
 		const enumValues = itemType.declaredType ? RecordTypes.resolveEnum(itemType.declaredType, XSLTHoverProvider.itemTypeMap(itemTypes)) : undefined;
-		const details = [note ? XdocNotes.toMarkdown(note) : undefined, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues) : undefined].filter((part) => !!part).join('\n\n');
+		// the text of each @value tag is shown with the value, not with the note's other tags
+		const noteMarkdown = note ? XdocNotes.toMarkdown(enumValues ? { ...note, tags: note.tags.filter((tag) => tag.name !== 'value') } : note) : undefined;
+		const details = [noteMarkdown, enumValues ? XSLTHoverProvider.enumValuesMarkdown(enumValues, XdocNotes.enumValueTexts(itemType.name, itemTypes, document.getText())) : undefined].filter((part) => !!part).join('\n\n');
 		const description = itemType.href ? `Named item type, declared in ${path.basename(itemType.href)}` : 'Named item type, declared in this stylesheet';
 		const declaredType = itemType.declaredType ? RecordTypes.decodeReferences(itemType.declaredType).text : undefined;
 		return this.createHover(`type ${itemType.name}${declaredType ? ' as ' + declaredType : ''}`, details ? `${details}\n\n---\n${description}` : description);
 	}
 
 	// the values of an enumeration type, as XPath string literals in their declaration order, without duplicates: on one
-	// line for a few values, otherwise as a list - not numbered, as the order has no meaning
-	public static enumValuesMarkdown(values: string[]) {
-		const literals = [...new Set(values)].map((value) => {
-			const literal = value.includes('\'') && !value.includes('"') ? `"${value}"` : `'${value.replace(/'/g, "''")}'`;
+	// line for a few values, otherwise as a list - not numbered, as the order has no meaning - and as a list with the
+	// text of each value's @value tag, if any has one
+	public static enumValuesMarkdown(values: string[], valueText?: (value: string) => string | undefined) {
+		const unique = [...new Set(values)];
+		const literals = unique.map((value) => {
+			const literal = XSLTHoverProvider.enumLiteral(value);
 			// a code span with a backtick in it is delimited by two
 			return literal.includes('`') ? `\`\` ${literal} \`\`` : `\`${literal}\``;
 		});
 		if (literals.length === 0) {
 			return 'Values: none';
 		}
+		const texts = unique.map((value) => valueText?.(value)?.replace(/\s*\n\s*/g, ' '));
+		if (texts.some((text) => !!text)) {
+			return `Values:\n\n${literals.map((literal, index) => `- ${literal}${texts[index] ? ' — ' + texts[index] : ''}`).join('\n')}`;
+		}
 		return literals.length < XSLTHoverProvider.enumListThreshold ? `Values: ${literals.join(', ')}` : `Values:\n\n${literals.map((literal) => `- ${literal}`).join('\n')}`;
+	}
+
+	// an enumeration value as an XPath string literal
+	private static enumLiteral(value: string) {
+		return value.includes('\'') && !value.includes('"') ? `"${value}"` : `'${value.replace(/'/g, "''")}'`;
 	}
 
 	// the number of enumeration values from which they're shown as a list
@@ -652,7 +675,7 @@ export class XSLTHoverProvider implements HoverProvider {
 		}
 		// a global xsl:param or xsl:variable
 		if ((element === 'xsl:param' || element === 'xsl:variable') && XdocNotes.isGlobal(RecordTypes.blankMarkup(text), tagStart)) {
-			return this.globalVariableHover(text, tagStart, undefined, await this.itemTypeGlobals(document, token));
+			return this.globalVariableHover(text, tagStart, undefined, await this.itemTypeGlobals(document, token), text);
 		} else if (element === 'xsl:variable') {
 			return undefined;
 		}

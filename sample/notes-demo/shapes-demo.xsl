@@ -11,6 +11,8 @@
     - hover over a field in a lookup, e.g. ?colour in $shape?colour, for its @field text
     - type $circle? in a select, for the fields of cx:shape with their @field text
     - Rename Symbol (F2) on a field, e.g. 'size', which renames it in shapes-types.xsl and its @field tag too
+    - hover over 'red' in the map for $circle, or over $fill, for the @value text of the cx:colour values
+    - Rename Symbol (F2) on an enumeration value, e.g. 'red', which renames it in shapes-types.xsl and its @value tag too
     - on the start tag of cx:perimeter, which has no note, choose 'Add documentation note' from the refactorings
     - within a note, type @ for the tags, and @param for the parameters not documented yet
 -->

@@ -12,7 +12,8 @@
  *
  * The tags are @param $name, @return, @see, @since, @deprecated and @error - each starts a line, and continues on the
  * following lines up to the next tag. For an xsl:item-type that's a record type, @field name documents a field - not an
- * xqDoc tag, but in the same style - with the name quoted if it's not an NCName, e.g. @field 'nick name'.
+ * xqDoc tag, but in the same style - with the name quoted if it's not an NCName, e.g. @field 'nick name'. For an
+ * xsl:item-type that's an enumeration type, @value documents a value in the same way, e.g. @value red or @value 'dark red'.
  *
  * A module note, as the first child of the xsl:stylesheet, xsl:transform or xsl:package, describes the module - with
  * @param $name for its global parameters, @variable $name for its global variables, and xqDoc's @author and @version. A
@@ -26,13 +27,18 @@ export interface XdocTag {
 	name: string;
 	// for @param, the parameter name - or for @variable, the variable name - without the '$'
 	paramName?: string;
-	// for @field, the field name, without any quotes
+	// for @field, the field name, without any quotes - and for @value, the enumeration value
 	fieldName?: string;
 	text: string;
-	// the document offset of the '@', and of the parameter or field name - within any quotes
+	// the document offset of the '@', and of the parameter, field name or value - within any quotes
 	offset: number;
 	paramOffset?: number;
 	fieldOffset?: number;
+	// for @field and @value, the document offset after the name or value - and the offsets of the name or value as written,
+	// with any quotes
+	fieldEndOffset?: number;
+	labelOffset?: number;
+	labelEndOffset?: number;
 	// the document offset after the last character of the tag's text, which may be on a following line
 	endOffset: number;
 }
@@ -139,7 +145,7 @@ export class XdocNotes {
 			if (tag && XdocNotes.tagNames.includes(tag[3])) {
 				const tagEnd = tag[1].length + tag[2].length;
 				typed.push({ start: tag[1].length, end: tagEnd, type: XdocNotes.tagType });
-				if ((tag[3] === 'param' || tag[3] === 'variable' || tag[3] === 'field') && tag[5]) {
+				if ((tag[3] === 'param' || tag[3] === 'variable' || tag[3] === 'field' || tag[3] === 'value') && tag[5]) {
 					const paramStart = tagEnd + tag[4].length;
 					typed.push({ start: paramStart, end: paramStart + tag[5].length, type: XdocNotes.paramType });
 				}
@@ -182,7 +188,7 @@ export class XdocNotes {
 	public static readonly format = 'xdoc-md';
 	// before XSLT 4.0, a note is excluded, so the processor doesn't report it as an unknown XSLT element
 	public static readonly excludedAttribute = 'use-when="false()"';
-	public static readonly tagNames = ['param', 'variable', 'field', 'return', 'see', 'since', 'deprecated', 'error', 'author', 'version'];
+	public static readonly tagNames = ['param', 'variable', 'field', 'value', 'return', 'see', 'since', 'deprecated', 'error', 'author', 'version'];
 	public static readonly rootNames = ['xsl:stylesheet', 'xsl:transform', 'xsl:package'];
 	public static readonly tagDescriptions: { [name: string]: string } = {
 		param: 'a parameter: @param $name description',
@@ -190,6 +196,7 @@ export class XdocNotes {
 		author: 'the author of the module',
 		version: 'the version of the module',
 		field: 'a field of the record type: @field name description',
+		value: 'a value of the enumeration type: @value value description',
 		return: 'the result',
 		see: 'a related function, template or URI',
 		since: 'the version it was added in',
@@ -197,13 +204,14 @@ export class XdocNotes {
 		error: 'an error it may raise'
 	};
 
-	// the tags that apply to a declaration, e.g. 'xsl:item-type' - @field is only for an item type, which has no
-	// parameters or result - a module note has its global parameters and variables, and its author and version - and a
-	// global xsl:param or xsl:variable has neither
-	public static tagNamesFor(declarationName: string | undefined) {
+	// the tags that apply to a declaration, e.g. 'xsl:item-type' - @field and @value are only for an item type, which has
+	// no parameters or result: @field for a record type and @value for an enumeration type, if the kind of type is known -
+	// a module note has its global parameters and variables, and its author and version - and a global xsl:param or
+	// xsl:variable has neither
+	public static tagNamesFor(declarationName: string | undefined, itemTypeKind?: 'record' | 'enum') {
 		const common = ['see', 'since', 'deprecated'];
 		if (declarationName === 'xsl:item-type') {
-			return ['field'].concat(common);
+			return (itemTypeKind === 'record' ? ['field'] : itemTypeKind === 'enum' ? ['value'] : ['field', 'value']).concat(common);
 		} else if (declarationName && XdocNotes.rootNames.includes(declarationName)) {
 			return ['param', 'variable'].concat(common, ['author', 'version']);
 		} else if (declarationName === 'xsl:param' || declarationName === 'xsl:variable') {
@@ -261,19 +269,25 @@ export class XdocNotes {
 		let lineStart = 0;
 		for (const line of content.split('\n')) {
 			const tag = /^(\s*)@([\w-]+)(?:\s+(\$?)([\w.:-]+))?/.exec(line);
-			const field = /^(\s*)@field(?:\s+(?:'([^']*)'|"([^"]*)"|([\w.-]+)))?(?![\w.:-])/.exec(line);
+			// @field name, or @value value - quoted if it's not an NCName, e.g. @value 'dark red' or @value ''
+			const field = /^(\s*)@(field|value)(?:(\s+)(?:'([^']*)'|"([^"]*)"|([\w.-]+)))?(?![\w.:-])/.exec(line);
 			if (field) {
-				const fieldName = field[2] ?? field[3] ?? field[4];
-				const isQuoted = field[4] === undefined;
+				const fieldName = field[4] ?? field[5] ?? field[6];
+				const isQuoted = field[6] === undefined;
+				const labelStart = lineStart + field[1].length + 1 + field[2].length + (field[3]?.length ?? 0);
+				const labelEnd = lineStart + field[0].length;
 				tags.push({
-					name: 'field',
+					name: field[2],
 					fieldName,
 					text: line.substring(field[0].length).trim(),
 					offset: documentOffset(lineStart + field[1].length),
-					fieldOffset: fieldName !== undefined ? documentOffset(lineStart + field[0].length - fieldName.length - (isQuoted ? 1 : 0)) : undefined,
+					fieldOffset: fieldName !== undefined ? documentOffset(labelStart + (isQuoted ? 1 : 0)) : undefined,
+					fieldEndOffset: fieldName !== undefined ? documentOffset(labelEnd - (isQuoted ? 1 : 0)) : undefined,
+					labelOffset: fieldName !== undefined ? documentOffset(labelStart) : undefined,
+					labelEndOffset: fieldName !== undefined ? documentOffset(labelEnd) : undefined,
 					endOffset: documentOffset(lineStart + line.trimEnd().length - 1) + 1
 				});
-			} else if (tag && XdocNotes.tagNames.includes(tag[2]) && tag[2] !== 'field') {
+			} else if (tag && XdocNotes.tagNames.includes(tag[2]) && tag[2] !== 'field' && tag[2] !== 'value') {
 				// the name of a parameter, or of a global variable in a module note
 				const isParam = (tag[2] === 'param' || tag[2] === 'variable') && tag[4] !== undefined;
 				const textStart = isParam ? tag[0].length : tag[1].length + 1 + tag[2].length;
@@ -350,6 +364,8 @@ export class XdocNotes {
 					return `*@${tag.name}* \`$${tag.paramName ?? ''}\`${text ? ' — ' + text : ''}`;
 				case 'field':
 					return `*@field* \`${tag.fieldName ?? ''}\`${text ? ' — ' + text : ''}`;
+				case 'value':
+					return `*@value* ${XdocNotes.codeSpan(XdocNotes.valueLabel(tag.fieldName ?? ''))}${text ? ' — ' + text : ''}`;
 				case 'deprecated':
 					return `**Deprecated**${text ? ' — ' + text : ''}`;
 				default:
@@ -398,6 +414,71 @@ export class XdocNotes {
 	// a field name as written after @field: quoted if it's not an NCName
 	public static fieldLabel(name: string) {
 		return /^[A-Za-z_][\w.-]*$/.test(name) ? name : name.includes('\'') ? `"${name}"` : `'${name}'`;
+	}
+
+	// an enumeration value as written after @value: quoted if it's not an NCName, e.g. 'dark red', or '' for an empty
+	// string - a value with both kinds of quote can't be written
+	public static valueLabel(value: string) {
+		return XdocNotes.fieldLabel(value);
+	}
+
+	// the text of the @value tag for the enumeration value
+	public static valueText(note: XdocNote, value: string): string | undefined {
+		const tag = note.tags.find((t) => t.name === 'value' && t.fieldName === value);
+		return tag ? XdocNotes.markdownText(tag.text) : undefined;
+	}
+
+	// for a named enumeration type, the text of each value's @value tag, if any: in the documentation note of the
+	// xsl:item-type declaring it - or of the one it's declared as, e.g. cx:color for <xsl:item-type name="cx:paint"
+	// as="cx:color"/> - or, for a choice of types, e.g. as="(cx:color | enum('none'))", of the type with the value
+	public static enumValueTexts(typeName: string, itemTypes: { name: string, declaredType?: string, href?: string, token: { line: number, startCharacter: number } }[], documentText: string): (value: string) => string | undefined {
+		const itemTypeMap = new Map<string, string>();
+		itemTypes.forEach((itemType) => {
+			if (itemType.declaredType && !itemTypeMap.has(itemType.name)) {
+				itemTypeMap.set(itemType.name, itemType.declaredType);
+			}
+		});
+		const notes = new Map<string, XdocNote | undefined>();
+		const noteOf = (name: string) => {
+			if (!notes.has(name)) {
+				const itemType = itemTypes.find((g) => g.name === name);
+				notes.set(name, itemType ? XdocNotes.forGlobal(itemType, documentText) : undefined);
+			}
+			return notes.get(name);
+		};
+		// the type and those it's declared as
+		const names: string[] = [];
+		let name: string | undefined = typeName.trim().replace(/[?*+]$/, '').trim();
+		for (let depth = 0; name && /^[\w.-]+(:[\w.-]+)?$/.test(name) && !names.includes(name) && depth < 10; depth++) {
+			names.push(name);
+			name = itemTypeMap.get(name)?.trim();
+		}
+		return (value) => {
+			const source = RecordTypes.enumSource(typeName, value, itemTypeMap)?.typeName;
+			const valueNames = source && !names.includes(source) ? names.concat(source) : names;
+			return valueNames.map((n) => noteOf(n)).map((note) => note ? XdocNotes.valueText(note, value) : undefined).find((text) => !!text);
+		};
+	}
+
+	// the values of the enumeration type of an xsl:item-type declaration, from its 'as', without duplicates - using the
+	// named item types for one that's declared as another, or as a choice including one - undefined if it's not an
+	// enumeration type
+	public static declarationEnumValues(text: string, declarationOffset: number, itemTypes = XdocNotes.itemTypes(text)): string[] | undefined {
+		const asText = RecordTypes.attributeOfElementAt(text, declarationOffset + 1, 'as');
+		const values = asText ? RecordTypes.resolveEnum(asText, itemTypes) : undefined;
+		return values ? [...new Set(values)] : undefined;
+	}
+
+	// the kind of type of an xsl:item-type declaration: a record type, an enumeration type, or neither
+	public static itemTypeKind(text: string, declarationOffset: number): 'record' | 'enum' | undefined {
+		const itemTypes = XdocNotes.itemTypes(text);
+		return XdocNotes.declarationFieldNames(text, declarationOffset, itemTypes) ? 'record' :
+			XdocNotes.declarationEnumValues(text, declarationOffset, itemTypes) ? 'enum' : undefined;
+	}
+
+	// the text in a Markdown code span: delimited by two backticks if it has one
+	private static codeSpan(text: string) {
+		return text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``;
 	}
 
 	// the field names of the record type of an xsl:item-type declaration, from its 'as' - using the named item types for
@@ -541,6 +622,7 @@ export class XdocNotes {
 		}
 		if (elementName === 'xsl:item-type') {
 			(XdocNotes.declarationFieldNames(text, tagStart) ?? []).forEach((name) => tagLines.push(`\n${indent}${step}@field ${XdocNotes.fieldLabel(name).replace(/[$}\\]/g, '\\$&')} \${${tabStop++}:description}`));
+			(XdocNotes.declarationEnumValues(text, tagStart) ?? []).forEach((value) => tagLines.push(`\n${indent}${step}@value ${XdocNotes.escapeContent(XdocNotes.valueLabel(value)).replace(/[$}\\]/g, '\\$&')} \${${tabStop++}:description}`));
 		}
 		if (hasReturn) {
 			tagLines.push(`\n${indent}${step}@return \${${tabStop++}:description}`);
@@ -563,6 +645,11 @@ export class XdocNotes {
 			offset = next + 1;
 		}
 		return offset + character;
+	}
+
+	// text as written in element content: '&' and '<' as references
+	public static escapeContent(text: string) {
+		return text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 	}
 
 	// Markdown for decoded text, e.g. from a CDATA section: '&' and '<' outside a code span are escaped, so that the text
