@@ -455,6 +455,18 @@
 				"category": "Schematron"
 			},
 			{
+				"command": "xslt-xpath.quickRunXProc",
+				"title": "Quick Run with XML Calabash",
+				"category": "XProc",
+				"icon": "$(play)"
+			},
+			{
+				"command": "xslt-xpath.editQuickRunTaskXProc",
+				"title": "Edit Quick Run Task (XML Calabash)",
+				"category": "XProc",
+				"icon": "$(edit)"
+			},
+			{
 				"command": "xslt-xpath.quickRunSchematron",
 				"title": "Quick Run: Validate the XML Context File",
 				"category": "Schematron",
@@ -813,6 +825,16 @@
 					"group": "navigation@2"
 				},
 				{
+					"command": "xslt-xpath.quickRunXProc",
+					"when": "resourceLangId == xproc",
+					"group": "navigation@1"
+				},
+				{
+					"command": "xslt-xpath.editQuickRunTaskXProc",
+					"when": "resourceLangId == xproc",
+					"group": "1_xslt@1"
+				},
+				{
 					"command": "xslt-xpath.quickRunSchematron",
 					"when": "resourceLangId == sch",
 					"group": "navigation@1"
@@ -998,6 +1020,14 @@
 				{
 					"command": "xslt-xpath.exportStandardSchematron",
 					"when": "editorLangId == sch"
+				},
+				{
+					"command": "xslt-xpath.quickRunXProc",
+					"when": "editorLangId == xproc"
+				},
+				{
+					"command": "xslt-xpath.editQuickRunTaskXProc",
+					"when": "editorLangId == xproc"
 				},
 				{
 					"command": "xslt-xpath.quickRunSchematron",
@@ -1222,6 +1252,10 @@
 					"default": true,
 					"description": "Enable SaxonC Tasks"
 				},
+				"XSLT.tasks.xmlCalabashPath": {
+					"type": "string",
+					"markdownDescription": "Path of the folder [XML Calabash 3](https://codeberg.org/xmlcalabash/xmlcalabash3/releases) is installed in - or of its `xmlcalabash-app` jar - used to run XProc 3 pipelines"
+				},
 				"XSLT.tasks.quickRunProcessor": {
 					"type": "string",
 					"enum": [
@@ -1413,6 +1447,197 @@
 			}
 		},
 		"taskDefinitions": [
+			{
+				"type": "xproc",
+				"required": [
+					"label",
+					"pipelineFile"
+				],
+				"properties": {
+					"label": {
+						"type": "string",
+						"description": "The user interface label. Change this to uniquely identify the task"
+					},
+					"calabashPath": {
+						"type": "string",
+						"description": "Path of the folder XML Calabash 3 is installed in, or of its xmlcalabash-app jar. Defaults to the 'XSLT.tasks.xmlCalabashPath' setting"
+					},
+					"pipelineFile": {
+						"type": "string",
+						"description": "The path to the XProc 3 pipeline"
+					},
+					"step": {
+						"type": "string",
+						"description": "For a p:library, the step to run: its name, or its type, e.g. 'ex:step', with the prefix in 'namespaces'. Default is the library's first step"
+					},
+					"inputPorts": {
+						"type": "object",
+						"additionalProperties": {
+							"anyOf": [
+								{
+									"type": "string"
+								},
+								{
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								}
+							]
+						},
+						"description": "The document for each input port, by the port's name: a path or URI - or an array of them, for a port that takes a sequence"
+					},
+					"outputPorts": {
+						"type": "object",
+						"additionalProperties": {
+							"type": "string"
+						},
+						"description": "The file each output port is written to, by the port's name. For a port with a sequence of documents, %d in the file name, e.g. 'page-%d.html', is each document's number - without it, they're all written to the one file. A port that isn't here is shown in the terminal"
+					},
+					"pipelineOptions": {
+						"type": "object",
+						"additionalProperties": {
+							"anyOf": [
+								{
+									"type": [
+										"string",
+										"number",
+										"boolean"
+									]
+								},
+								{
+									"type": "array",
+									"items": {
+										"type": [
+											"string",
+											"number",
+											"boolean"
+										]
+									}
+								}
+							]
+						},
+						"description": "The value of each option of the pipeline, by the option's name. A value that starts with '?' is an XPath expression, e.g. \"?map { 'a': 1 }\" - otherwise it's as typed, with no quotes. An array gives a sequence"
+					},
+					"serialization": {
+						"type": "object",
+						"additionalProperties": {
+							"type": [
+								"string",
+								"number",
+								"boolean"
+							]
+						},
+						"description": "Serialization parameters for the primary output, e.g. \"indent\": true - or for another port, with its name first, e.g. \"report::method\": \"html\""
+					},
+					"namespaces": {
+						"type": "object",
+						"additionalProperties": {
+							"type": "string"
+						},
+						"description": "The namespace for each prefix used in this task, e.g. in 'step', the name of an option or an XPath expression. Prefixes such as xs, map, array and p are known"
+					},
+					"configFilename": {
+						"type": "string",
+						"description": "An XML Calabash configuration file. Default is the .xmlcalabash3 file in the workspace folder or your home folder, if there is one"
+					},
+					"catalogFilenames": {
+						"type": "string",
+						"description": "The path of an XML catalog, or of several, separated by semicolons. Defaults to the 'XSLT.resources.catalog' setting"
+					},
+					"assertions": {
+						"type": "string",
+						"enum": [
+							"error",
+							"warning",
+							"ignore"
+						],
+						"description": "How Schematron assertions on the pipeline's ports, in its p:pipeinfo, are checked. They aren't checked by default"
+					},
+					"validationMode": {
+						"type": "string",
+						"enum": [
+							"strict",
+							"lax"
+						],
+						"description": "Validates the documents loaded that have a schema - requires Saxon-EE"
+					},
+					"verbosity": {
+						"type": "string",
+						"enum": [
+							"trace",
+							"debug",
+							"info",
+							"warn",
+							"error"
+						],
+						"description": "How much is reported as the pipeline runs"
+					},
+					"explain": {
+						"type": "boolean",
+						"description": "Adds an explanation to each error message"
+					},
+					"stacktrace": {
+						"type": "boolean",
+						"description": "When the pipeline fails, lists the steps that were running"
+					},
+					"lineNumbering": {
+						"type": "boolean",
+						"description": "Keeps the line numbers of the documents parsed"
+					},
+					"licensed": {
+						"type": "boolean",
+						"description": "Set to false to run without the features of a licensed Saxon processor, when XML Calabash is installed with Saxon-PE or Saxon-EE"
+					},
+					"execute": {
+						"type": "boolean",
+						"default": true,
+						"description": "Set to false to compile the pipeline, reporting any errors, but not run it"
+					},
+					"graphsDirectory": {
+						"type": "string",
+						"description": "A folder for diagrams of the pipeline, as SVG - requires Graphviz, set in the configuration file. Everything already in the folder is deleted"
+					},
+					"traceFilename": {
+						"type": "string",
+						"description": "A file for an XML trace of the steps run"
+					},
+					"traceDocumentsDirectory": {
+						"type": "string",
+						"description": "A folder for a copy of each document passed between steps"
+					},
+					"additionalArguments": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Other XML Calabash command-line options, e.g. \"--visualizer:plain\""
+					},
+					"classPathEntries": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Paths of other jars for the Java classpath, e.g. of extension steps. The jars in XML Calabash's 'extra' folder are always included"
+					},
+					"javaOptions": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Options for Java, e.g. \"-Xmx2g\" or \"-Dname=value\""
+					},
+					"group": {
+						"type": "object",
+						"properties": {
+							"kind": {
+								"type": "string",
+								"description": "The kind of task. E.g. 'build'"
+							}
+						}
+					}
+				}
+			},
 			{
 				"type": "xslt",
 				"required": [
@@ -1953,6 +2178,25 @@
 						"regexp": "^\\s+((?:Q\\{[^}]*\\})?[^\\s{}]+?):?\\s+(.*)$",
 						"code": 1,
 						"message": 2
+					}
+				]
+			},
+			{
+				"name": "xml-calabash",
+				"owner": "xproc",
+				"fileLocation": [
+					"autoDetect",
+					"${workspaceFolder}"
+				],
+				"pattern": [
+					{
+						"regexp": "^(Error|Warning): (?:(\\S+) )?(?:at|in) (?:file:(?://)?(?:/(?=[A-Za-z]:))?)?(.+?):(\\d+):(\\d+)(?: \\(in .*?\\))?: (.*)$",
+						"severity": 1,
+						"code": 2,
+						"file": 3,
+						"line": 4,
+						"column": 5,
+						"message": 6
 					}
 				]
 			},

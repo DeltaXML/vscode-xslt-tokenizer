@@ -1,0 +1,212 @@
+/**
+ * Test suite for running XProc 3 pipelines with XML Calabash: the command line for an 'xproc' task, the task Quick Run saves
+ * for a pipeline, and the problem matcher (see src/xprocTaskProvider.ts and src/xprocRun.ts). The last tests run XML
+ * Calabash, when XPROC_CALABASH is set to its folder and the test window has a folder open, as Quick Run needs one
+ */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+import { assert } from 'chai';
+import * as vscode from 'vscode';
+import { SaxonTaskProvider } from '../../src/saxonTaskProvider';
+import { XProcRun } from '../../src/xprocRun';
+import { XProcTask, XProcTaskProvider } from '../../src/xprocTaskProvider';
+
+suite('XProc: running pipelines', () => {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'xproc-run-')));
+	suiteTeardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const folder = path.resolve('/work/project');
+	const xmlns = 'xmlns:p="http://www.w3.org/ns/xproc" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:ex="urn:ex" version="3.1"';
+	const task = (properties: Partial<XProcTask>): XProcTask => ({ type: 'xproc', label: 't', pipelineFile: '${workspaceFolder}/p.xpl', ...properties });
+	const args = (properties: Partial<XProcTask>, catalog?: string) => XProcTaskProvider.runArguments(task(properties), folder, catalog);
+
+	suite('the command line', () => {
+		// on Windows, every path is given as a URI
+		const plain = (...names: string[]) => process.platform === 'win32' ? pathToFileURL(path.join(folder, ...names)).href : path.join(folder, ...names);
+
+		test('ports, options and serialization parameters - the options after the pipeline', () => {
+			assert.deepEqual(args({
+				inputPorts: { source: '${workspaceFolder}/in.xml', more: ['a.xml', 'http://example.com/b.xml'] }, outputPorts: { result: '${command:xslt-xpath.pickResultFile}' },
+				pipelineOptions: { size: 3, names: ['a', 'b'], map: '?map{}', wanted: '${input:x}' }, serialization: { indent: true, 'two::method': 'text' }, namespaces: { ex: 'urn:ex' }, step: 'ex:s'
+			}), ['run', '--namespace:ex=urn:ex', '--step:ex:s', `--input:source=${plain('in.xml')}`, `--input:more=${plain('a.xml')}`, '--input:more=http://example.com/b.xml', '--output:result=${command:xslt-xpath.pickResultFile}',
+				plain('p.xpl'), 'size=3', 'names=a', 'names=b', 'map=?map{}', 'wanted=${input:x}', '!indent=true', '!two::method=text']);
+		});
+
+		test('a path with a space or another character not allowed in a URI is given as a URI - but not an output or configuration file', () => {
+			const found = args({ pipelineFile: 'my pipes/é.xpl', inputPorts: { source: 'a#b.xml' }, outputPorts: { result: 'my results/r.xml' }, configFilename: 'my config.xml', catalogFilenames: 'one.xml; my cat.xml' });
+			assert.deepEqual(found, ['run', '--configuration:my config.xml', `--catalog:${plain('one.xml')}`, `--catalog:${pathToFileURL(path.join(folder, 'my cat.xml')).href}`,
+				`--input:source=${pathToFileURL(path.join(folder, 'a#b.xml')).href}`, '--output:result=my results/r.xml', pathToFileURL(path.join(folder, 'my pipes', 'é.xpl')).href]);
+			assert.match(found[found.length - 1], /my%20pipes\/%C3%A9\.xpl$/);
+		});
+
+		test('a path that isn\'t known until the task runs is as it is', () => {
+			assert.include(args({ inputPorts: { source: '${command:xslt-xpath.pickXmlSourceFile}', other: '-' } }), '--input:source=${command:xslt-xpath.pickXmlSourceFile}');
+			assert.include(args({ inputPorts: { source: '-' } }), '--input:source=-');
+		});
+
+		test('the catalog setting, unless the task has its own', () => {
+			assert.include(args({}, path.join(folder, 'c.xml')), `--catalog:${plain('c.xml')}`);
+			assert.isUndefined(args({ catalogFilenames: '' }, path.join(folder, 'c.xml')).find((arg) => arg.startsWith('--catalog')));
+		});
+
+		test('other options - and those set to false', () => {
+			assert.deepEqual(args({ assertions: 'error', verbosity: 'warn', explain: true, stacktrace: false, licensed: false, execute: false, graphsDirectory: 'g', additionalArguments: ['--visualizer:plain'] }),
+				['run', '--assertions:error', '--verbosity:warn', '--licensed:false', '--graphs:g', '--explain', '--nogo', '--visualizer:plain', plain('p.xpl')]);
+			assert.deepEqual(args({ execute: true }), ['run', plain('p.xpl')]);
+		});
+
+		test('XML Calabash\'s jar: found in its folder, after the jars in its extra folder', () => {
+			const install = path.join(dir, 'calabash');
+			fs.mkdirSync(path.join(install, 'extra'), { recursive: true });
+			['xmlcalabash-app-3.1.4.jar', 'xmlcalabash-app-3.1.10.jar', 'extra/step.jar', 'extra/README.md'].forEach((name) => fs.writeFileSync(path.join(install, name), ''));
+			const jar = path.join(install, 'xmlcalabash-app-3.1.10.jar');
+			assert.strictEqual(XProcTaskProvider.jar(install), jar);
+			assert.strictEqual(XProcTaskProvider.jar(jar), jar);
+			assert.isUndefined(XProcTaskProvider.jar(path.join(install, 'none')));
+			assert.isUndefined(XProcTaskProvider.jar(path.join(install, 'extra')));
+			assert.deepEqual(XProcTaskProvider.javaArguments(task({ calabashPath: install, javaOptions: ['-Xmx1g'], classPathEntries: ['my.jar'] }), folder).slice(0, 5),
+				['-Xmx1g', '-cp', ['my.jar', path.join(install, 'extra', 'step.jar'), jar].join(path.delimiter), 'com.xmlcalabash.app.Main', 'run']);
+		});
+	});
+
+	suite('the task for a pipeline', () => {
+		const create = async (pipeline: string, picked: { [port: string]: string } = {}, index = 0) => {
+			const asked: string[] = [];
+			const created = await XProcRun.createTask('t', '${workspaceFolder}/p.xpl', XProcRun.pipelines(pipeline)[index], pipeline.includes('p:library'), (file) => SaxonTaskProvider.toStoredPath(file, folder), async (port, canBeNone) => {
+				asked.push(port + (canBeNone ? '?' : ''));
+				return picked[port];
+			});
+			return { asked, created };
+		};
+
+		test('a file for each input that needs one, a result file for the primary output, and a value for each required option', async () => {
+			const { asked, created } = await create(`<p:declare-step ${xmlns}><p:input port="source" primary="true"/><p:input port="more"/><p:input port="all" sequence="true"/><p:input port="own"><p:documentation/><a/></p:input>
+<p:input port="doc"><p:documentation>x</p:documentation></p:input><p:output port="result" primary="true"/><p:output port="report"/>
+<p:option name="size" as="xs:integer" required="true"/><p:option name="ex:map" as="map(*)" required="true"/><p:option name="other" select="1"/><p:identity/></p:declare-step>`,
+			{ source: path.join(folder, 'data', 'in.xml'), more: path.resolve('/elsewhere/m.xml'), doc: path.join(folder, 'd.xml') });
+			assert.deepEqual(asked, ['source', 'more', 'doc']);
+			assert.deepEqual(created!.task, {
+				type: 'xproc', label: 't', calabashPath: '${config:XSLT.tasks.xmlCalabashPath}', pipelineFile: '${workspaceFolder}/p.xpl', namespaces: { ex: 'urn:ex' },
+				inputPorts: { source: '${workspaceFolder}/data/in.xml', more: path.resolve('/elsewhere/m.xml'), doc: '${workspaceFolder}/d.xml' }, outputPorts: { result: '${command:xslt-xpath.pickResultFile}' },
+				pipelineOptions: { size: '${input:xprocOption-size}', 'ex:map': '?${input:xprocOption-ex-map}' }, group: { kind: 'build' }
+			});
+			assert.deepEqual(created!.inputs.map(({ args: { name, xpath } }) => [name, xpath]), [['size', false], ['ex:map', true]]);
+		});
+
+		test('no file for a primary input that takes a sequence - and no task if one that\'s needed isn\'t picked', async () => {
+			const sequence = await create(`<p:declare-step ${xmlns}><p:input port="source" sequence="true"/><p:identity/></p:declare-step>`, { source: 'none' });
+			assert.deepEqual(sequence.asked, ['source?']);
+			assert.isUndefined(sequence.created!.task.inputPorts);
+			assert.isUndefined(sequence.created!.task.outputPorts);
+			assert.isUndefined((await create(`<p:declare-step ${xmlns}><p:input port="source"/><p:identity/></p:declare-step>`)).created);
+		});
+
+		test('a step of a library: by its name, or its type with its namespace', async () => {
+			const library = `<p:library ${xmlns}><p:declare-step type="ex:one"><p:declare-step type="ex:inner"/><p:identity/></p:declare-step><p:declare-step type="ex:two" name="second"><p:identity/></p:declare-step></p:library>`;
+			assert.deepEqual(XProcRun.pipelines(library).map(({ type }) => type), ['ex:one', 'ex:two']);
+			const one = (await create(library)).created!.task;
+			assert.deepEqual([one.step, one.namespaces], ['ex:one', { ex: 'urn:ex' }]);
+			const two = (await create(library, {}, 1)).created!.task;
+			assert.deepEqual([two.step, two.namespaces], ['second', undefined]);
+		});
+
+		test('found again by its pipeline, whatever its label', () => {
+			assert.isTrue(XProcRun.isTaskFor(task({ label: 'other' }), path.join(folder, 'p.xpl'), folder));
+			assert.isTrue(XProcRun.isTaskFor(task({ pipelineFile: 'p.xpl' }), path.join(folder, 'p.xpl'), folder));
+			assert.isFalse(XProcRun.isTaskFor(task({}), path.join(folder, 'q.xpl'), folder));
+			assert.isFalse(XProcRun.isTaskFor({ ...task({}), type: 'xslt' }, path.join(folder, 'p.xpl'), folder));
+		});
+
+		test('added to tasks.json: keeping its comments, and with each input once', async () => {
+			const { created } = await create(`<p:declare-step ${xmlns}><p:option name="size" required="true"/><p:identity/></p:declare-step>`);
+			const once = SaxonTaskProvider.withTask('{\n\t// mine\n\t"tasks": []\n}', created!.task, created!.inputs);
+			assert.include(once, '// mine');
+			const twice = JSON.parse(SaxonTaskProvider.withTask(once, { ...created!.task, label: 'u' }, created!.inputs).replace('// mine', ''));
+			assert.deepEqual([twice.version, twice.tasks.map((t: { label: string }) => t.label), twice.inputs.length], ['2.0.0', ['t', 'u'], 1]);
+		});
+
+		test('its result: the first output port\'s file', () => {
+			assert.strictEqual(XProcTaskProvider.resultPath(task({ outputPorts: { a: '-', b: 'r.xml', c: 's.xml' } })), 'r.xml');
+			assert.isUndefined(XProcTaskProvider.resultPath(task({})));
+		});
+	});
+
+	test('with no folder open: a message, and nothing is run', async function () {
+		if (vscode.workspace.workspaceFolders) {
+			this.skip();
+		}
+		await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+		const file = path.join(dir, 'alone.xpl');
+		fs.writeFileSync(file, `<p:declare-step ${xmlns}><p:identity><p:with-input><a/></p:with-input></p:identity></p:declare-step>`);
+		await vscode.window.showTextDocument(vscode.Uri.file(file));
+		const messages: string[] = [];
+		const { showErrorMessage } = vscode.window;
+		(vscode.window as { showErrorMessage: unknown }).showErrorMessage = async (message: string) => { messages.push(message); };
+		try {
+			await vscode.commands.executeCommand(XProcRun.runCommand);
+			await vscode.commands.executeCommand(XProcRun.editCommand);
+		} finally {
+			(vscode.window as { showErrorMessage: unknown }).showErrorMessage = showErrorMessage;
+			await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+		}
+		assert.lengthOf(messages, 2);
+		messages.forEach((message) => assert.include(message, 'open the folder your pipeline is in first'));
+	});
+
+	test('the problem matcher: an error\'s file, line, column, code and message', () => {
+		const matchers = vscode.extensions.getExtension('deltaxml.xslt-xpath')!.packageJSON.contributes.problemMatchers as { name: string; pattern: { regexp: string }[] }[];
+		const regexp = new RegExp(matchers.find(({ name }) => name === 'xml-calabash')!.pattern[0].regexp);
+		const match = (line: string) => regexp.exec(line)?.slice(1);
+		assert.deepEqual(match('Error: err:XS0022 at static.xpl:4:27: Cannot connect to port on unknown step “no”.'), ['Error', 'err:XS0022', 'static.xpl', '4', '27', 'Cannot connect to port on unknown step “no”.']);
+		assert.deepEqual(match('Error: xs:foo at dyn.xpl:3:24 (in dyn.xpl): boom'), ['Error', 'xs:foo', 'dyn.xpl', '3', '24', 'boom']);
+		assert.deepEqual(match('Error: err:XD0049 in file:/a/wf.xpl:4:3: Document is not well formed.')?.slice(2, 5), ['/a/wf.xpl', '4', '3']);
+		assert.strictEqual(match('Error: err:XD0049 in file:///a/wf.xpl:4:3: x')?.[2], '/a/wf.xpl');
+		assert.strictEqual(match('Error: err:XD0049 in file:/C:/a/wf.xpl:4:3: x')?.[2], 'C:/a/wf.xpl');
+		assert.isUndefined(match('Error: err:XS0018: Required option “n” has not been provided.'));
+	});
+
+	suite('with XML Calabash', function () {
+		this.timeout(20000);
+		const calabash = process.env.XPROC_CALABASH;
+		const runTask = async (properties: Partial<XProcTask>) => {
+			const vscodeTask = XProcTaskProvider.getTask(task({ calabashPath: calabash, ...properties }))!;
+			return new Promise<number | undefined>((resolve, reject) => {
+				const ended = vscode.tasks.onDidEndTaskProcess((e) => {
+					if (e.execution.task.name === vscodeTask.name) {
+						ended.dispose();
+						resolve(e.exitCode);
+					}
+				});
+				vscode.tasks.executeTask(vscodeTask).then(undefined, reject);
+			});
+		};
+		setup(function () {
+			if (!calabash || !vscode.workspace.workspaceFolders) {
+				this.skip();
+			}
+		});
+
+		test('a pipeline in a folder with a space in its name writes its result, with its options and serialization', async () => {
+			const spaced = path.join(dir, 'my pipelines');
+			fs.mkdirSync(spaced);
+			fs.writeFileSync(path.join(spaced, 'in put.xml'), '<doc/>');
+			fs.writeFileSync(path.join(spaced, 'p.xpl'), `<p:declare-step ${xmlns}><p:input port="source"/><p:output port="result"/><p:option name="n" as="xs:integer" required="true"/><p:add-attribute match="/*" attribute-name="n" attribute-value="{$n}"/></p:declare-step>`);
+			const result = path.join(spaced, 'the result.xml');
+			assert.strictEqual(await runTask({ label: 'runs', pipelineFile: path.join(spaced, 'p.xpl'), inputPorts: { source: path.join(spaced, 'in put.xml') }, outputPorts: { result }, pipelineOptions: { n: '?1 + 2' }, serialization: { 'omit-xml-declaration': true } }), 0);
+			assert.strictEqual(fs.readFileSync(result, 'utf8').trim(), '<doc n="3"/>');
+		});
+
+		test('a pipeline with an error: a failed run, and a problem at its line', async () => {
+			const file = path.join(dir, 'wrong.xpl');
+			fs.writeFileSync(file, `<p:declare-step ${xmlns}>\n<p:output port="result"/>\n<p:error code="ex:no"><p:with-input><m>stopped</m></p:with-input></p:error>\n</p:declare-step>`);
+			assert.strictEqual(await runTask({ label: 'fails', pipelineFile: file }), 1);
+			let found: vscode.Diagnostic[] = [];
+			for (let i = 0; i < 50 && found.length === 0; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				found = vscode.languages.getDiagnostics(vscode.Uri.file(file)).filter((d) => d.message.includes('stopped'));
+			}
+			assert.deepEqual(found.map((d) => [d.range.start.line, d.severity]), [[2, vscode.DiagnosticSeverity.Error]]);
+		});
+	});
+});

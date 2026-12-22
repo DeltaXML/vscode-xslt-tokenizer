@@ -174,7 +174,8 @@
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --run out/test/vscode-ext/xdocNotes.test.js --run out/test/vscode-ext/xdocHighlighting.test.js --run out/test/vscode-ext/renameEnumValues.test.js --run out/test/vscode-ext/renameRecordFields.test.js)",
       "Bash(xmllint --noout xslt40-notes.xml xslt40-records.xml editing-xslt.xml features.xml ai-assistants.xml)",
       "Bash(cd /Users/phil.fearon/dev/vscode-xslt-tokenizer; *)",
-      "Bash(bash /private/tmp/claude-502/s/335256255573/scratchpad/nav.sh)"
+      "Bash(bash /private/tmp/claude-502/s/335256255573/scratchpad/nav.sh)",
+      "WebFetch(domain:docs.xmlcalabash.com)"
     ],
     "additionalDirectories": [
       "/Users/phil.fearon/Documents/github/xdm-viewer/tests",

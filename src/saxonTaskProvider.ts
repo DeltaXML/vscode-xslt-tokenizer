@@ -195,20 +195,8 @@ export class SaxonTaskProvider implements vscode.TaskProvider {
         }
         const workspaceTaskUri = vscode.Uri.joinPath(workspaceFolder.uri, '.vscode', 'tasks.json');
 
-        const toStoredPath = (fsPath: string) => {
-            const rel = path.relative(workspaceFolder.uri.fsPath, fsPath);
-            return (!rel.startsWith('..') && !path.isAbsolute(rel))
-                ? '${workspaceFolder}/' + rel.split(path.sep).join('/')
-                : fsPath;
-        };
-
-        let text: string;
-        try {
-            const doc = await vscode.workspace.openTextDocument(workspaceTaskUri);
-            text = doc.getText();
-        } catch {
-            text = JSON.stringify({ version: '2.0.0', tasks: [] }, null, '\t');
-        }
+        const toStoredPath = (fsPath: string) => SaxonTaskProvider.toStoredPath(fsPath, workspaceFolder.uri.fsPath);
+        const text = await SaxonTaskProvider.readTasks(workspaceTaskUri);
 
         const parsed = jsc.parse(text) || {};
         const existingTasks: vscode.TaskDefinition[] = parsed.tasks || [];
@@ -247,10 +235,32 @@ export class SaxonTaskProvider implements vscode.TaskProvider {
             newTask.parameters = parameters;
         }
 
+        await vscode.workspace.fs.writeFile(workspaceTaskUri, Buffer.from(SaxonTaskProvider.withTask(text, newTask, inputs), 'utf8'));
+        return { label, created: true };
+    }
+
+    // a file's path as it's saved in a task: relative to the workspace folder, if it's in it
+    public static toStoredPath(fsPath: string, workspaceFolderFsPath: string): string {
+        const rel = path.relative(workspaceFolderFsPath, fsPath);
+        return !rel.startsWith('..') && !path.isAbsolute(rel) ? '${workspaceFolder}/' + rel.split(path.sep).join('/') : fsPath;
+    }
+
+    // the text of tasks.json, with any unsaved changes - for a new one if there isn't one
+    public static async readTasks(tasksUri: vscode.Uri): Promise<string> {
+        try {
+            return (await vscode.workspace.openTextDocument(tasksUri)).getText();
+        } catch {
+            return JSON.stringify({ version: '2.0.0', tasks: [] }, null, '\t');
+        }
+    }
+
+    // the text of tasks.json with a task added, and the inputs it uses
+    public static withTask(text: string, newTask: vscode.TaskDefinition, inputs: ParameterInput[]): string {
         const formattingOptions = { tabSize: 4, insertSpaces: false, eol: '\n' };
         // an existing-but-empty (or otherwise incomplete) tasks.json has no top-level "version" yet - jsonc-parser's
         // modify() only ever adds the property path it's told to, so inserting straight into "tasks" would silently
         // leave "version" out and produce a tasks.json VS Code considers invalid (breaking task discovery entirely)
+        const parsed = jsc.parse(text) || {};
         if (typeof parsed.version !== 'string') {
             const versionEdits = jsc.modify(text, ['version'], '2.0.0', { formattingOptions });
             text = jsc.applyEdits(text, versionEdits);
@@ -267,8 +277,7 @@ export class SaxonTaskProvider implements vscode.TaskProvider {
             const inputInsertionIndex = (jsc.parse(text)?.inputs || []).length;
             text = jsc.applyEdits(text, jsc.modify(text, ['inputs', inputInsertionIndex], input, { formattingOptions, isArrayInsertion: true }));
         }
-        await vscode.workspace.fs.writeFile(workspaceTaskUri, Buffer.from(text, 'utf8'));
-        return { label, created: true };
+        return text;
     }
 
     // the offset and length in tasks.json's text of the first task (by its definition) that matches - e.g. to show a

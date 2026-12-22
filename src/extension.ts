@@ -46,6 +46,8 @@ import { XProcCompletions } from './xprocCompletions';
 import { XProcHover } from './xprocHover';
 import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
+import { XProcRun } from './xprocRun';
+import { XProcTaskProvider } from './xprocTaskProvider';
 import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
 import { SelectionType, XsltSymbolProvider } from './xsltSymbolProvider';
 import { XslLexer, LanguageConfiguration, DocumentTypes, GlobalInstructionData, GlobalInstructionType } from './xslLexer';
@@ -387,7 +389,7 @@ export function activate(context: vscode.ExtensionContext) {
 	// property (e.g. 'resultPath' or 'xsltFile') is resolved here - file-picker commands (directly, or via a tasks.json
 	// input) resolve to the file the user picked for this run. Returns undefined for anything that can't be resolved
 	const resolveTaskPath = async (task: vscode.Task, propName: string): Promise<string | undefined> => {
-		const resultPath = task.definition[propName];
+		const resultPath = task.definition.type === XProcTaskProvider.type && propName === 'resultPath' ? XProcTaskProvider.resultPath(task.definition) : task.definition[propName];
 		if (typeof resultPath !== 'string' || resultPath === '') {
 			return undefined;
 		}
@@ -503,7 +505,7 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(vscode.tasks.onDidEndTaskProcess(async (event) => {
 		const t = event.execution.task;
 		// not for a Profile Stylesheet run, which shows the Profile view instead
-		if (fileSelector.completedPick === true && !t.definition.profileRun && (t.definition.type === 'xslt' || t.definition.type === 'xslt-js' || t.definition.type === 'xslt-c')) {
+		if (fileSelector.completedPick === true && !t.definition.profileRun && (t.definition.type === 'xslt' || t.definition.type === 'xslt-js' || t.definition.type === 'xslt-c' || t.definition.type === XProcTaskProvider.type)) {
 			// exitCode is undefined when VS Code can't determine it (e.g. the task was terminated) - not treated as a failure
 			const failed = event.exitCode !== undefined && event.exitCode !== 0;
 			const message = failed ? `Task '${t.definition.label}' failed (exit code ${event.exitCode})` : `Completed task: '${t.definition.label}'`;
@@ -2122,6 +2124,8 @@ export function activate(context: vscode.ExtensionContext) {
 		}
 		await vscode.env.openExternal(vscode.Uri.file(html));
 	}));
+
+	XProcRun.register(context, showTaskInTasksJson, hideTaskSavedTipKey);
 
 	let workspaceRoot = vscode.workspace.rootPath;
 	if (!workspaceRoot) {
