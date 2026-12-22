@@ -21,6 +21,7 @@ import { HrefPaths, ImportProblem } from './hrefPaths';
 import { SaxonTaskProvider } from './saxonTaskProvider';
 import { XsltDebugOutputs } from './xsltDebug';
 import { XSpecNodeNames } from './xspecNodeNames';
+import { XProcOutline } from './xprocOutline';
 
 interface ImportedGlobals {
 	href: string;
@@ -412,7 +413,7 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 				this.internalDiagnostics = diagnostics;
 			}
 			XsltSymbolProvider.documentSymbols.set(document.uri, symbols);
-			resolve(symbols);
+			resolve(this.docType === DocumentTypes.XPROC ? XProcOutline.labelled(document, symbols) : symbols);
 		});
 
 	}

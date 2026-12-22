@@ -140,6 +140,39 @@ suite('XProc navigation', () => {
 		assert.deepEqual(links.filter((l) => l.target?.scheme === 'file').map((l) => l.target!.fsPath), [library]);
 	});
 
+	test('outline: what identifies each element, and its kind', async () => {
+		const outline = async (content: string) => {
+			const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file(`test${count++}.xpl`, content)));
+			const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>('vscode.executeDocumentSymbolProvider', document.uri);
+			const lines: string[] = [];
+			const add = (symbol: vscode.DocumentSymbol, indent: string) => {
+				if (symbol.name !== 'attributes') {
+					lines.push(`${indent}${symbol.name}${symbol.detail ? ` (${symbol.detail})` : ''}: ${vscode.SymbolKind[symbol.kind]}`);
+					symbol.children.forEach((child) => add(child, `${indent} `));
+				}
+			};
+			symbols.forEach((symbol) => add(symbol, ''));
+			return lines;
+		};
+		const content = (p: string) => `<${p}library ${xmlns} xmlns="http://www.w3.org/ns/xproc" version="3.1">
+<${p}import href="library.xpl"/>
+<${p}declare-step type="ex:main" name="main"><${p}input port="source"/><${p}output port="result"/><${p}option name="size"/>
+	<${p}choose name="c"><${p}when test="$size
+		= 1"><${p}identity name="i"/></${p}when><${p}otherwise><ex:step/></${p}otherwise></${p}choose>
+	<${p}if name="cond" test="$size &lt; 2"><${p}identity/></${p}if>
+	<${p}viewport match="b"><${p}xslt><${p}with-input port="stylesheet"><${p}pipe step="main" port="source"/></${p}with-input><${p}with-input><a xmlns=""/></${p}with-input></${p}xslt></${p}viewport>
+</${p}declare-step></${p}library>`;
+		const expected = [
+			'p:library: Package', ' p:import \u203A library.xpl: File', ' p:declare-step \u203A ex:main (main): Function',
+			'  p:input \u203A source: Interface', '  p:output \u203A result: Interface', '  p:option \u203A size: Module',
+			'  p:choose \u203A c: TypeParameter', '   p:when \u203A $size = 1: Namespace', '    p:identity \u203A i: Method', '   p:otherwise: Namespace', '    ex:step: Method',
+			'  p:if \u203A cond ($size < 2): Namespace', '   p:identity: Method',
+			'  p:viewport \u203A b: EnumMember', '   p:xslt: Method', '    p:with-input \u203A stylesheet: Interface', '     p:pipe \u203A source@main: Object', '    p:with-input: Interface', '     a: Object'];
+		assert.deepEqual(await outline(content('p:')), expected);
+		// with XProc as the default namespace
+		assert.deepEqual(await outline(content('')), expected);
+	});
+
 	test('completion of step names and ports', async () => {
 		const steps = '<p:identity name="one"/><p:group name="g"><p:output port="r"/><p:identity name="inner"/></p:group>';
 		assert.sameMembers(await labels(`${steps}<p:identity name="self"><p:with-input pipe="|"/></p:identity>`), ['@one', 'result@one', '@g', 'r@g', '@main', 'source@main', 'extra@main']);
