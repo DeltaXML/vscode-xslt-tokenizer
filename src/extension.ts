@@ -42,7 +42,7 @@ import { XMLDocumentFormattingProvider } from './xmlDocumentFormattingProvider';
 import { SaxonTaskProvider, QuickRunTaskType } from './saxonTaskProvider';
 import { SaxonJsTaskProvider } from './saxonJsTaskProvider';
 import { SaxonCTaskProvider } from './saxonCTaskProvider';
-import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration } from './languageConfigurations';
+import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
 import { SelectionType, XsltSymbolProvider } from './xsltSymbolProvider';
 import { XslLexer, LanguageConfiguration, DocumentTypes, GlobalInstructionData, GlobalInstructionType } from './xslLexer';
 import { DocumentChangeHandler } from './documentChangeHandler';
@@ -253,6 +253,9 @@ export function activate(context: vscode.ExtensionContext) {
 	const xspecDiagnosticsCollection = vscode.languages.createDiagnosticCollection('xspec');
 	const xspecSymbolProvider = new XsltSymbolProvider(XSpecConfiguration.configuration, xspecDiagnosticsCollection);
 	const xspecDefinitionProvider = new XsltDefinitionProvider(XSpecConfiguration.configuration);
+
+	const xprocDiagnosticsCollection = vscode.languages.createDiagnosticCollection('xproc');
+	const xprocSymbolProvider = new XsltSymbolProvider(XProcConfiguration.configuration, xprocDiagnosticsCollection);
 
 	const xmlDefinitionProvider = new XsltDefinitionProvider(XMLConfiguration.configuration);
 	const xpathDefinitionProvider = new XsltDefinitionProvider(XPathConfiguration.configuration);
@@ -512,9 +515,10 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'dcp' }, dcpSymbolProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'sch' }, schSymbolProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'xspec' }, xspecSymbolProvider));
+	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'xproc' }, xprocSymbolProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'xml' }, xmlSymbolProvider));
 	context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'bpmn' }, bpmnSymbolProvider));
-	requestSymbolsForProblems(context, ['xslt', 'dcp', 'sch', 'xspec', 'xml', 'bpmn']);
+	requestSymbolsForProblems(context, ['xslt', 'dcp', 'sch', 'xspec', 'xproc', 'xml', 'bpmn']);
 	context.subscriptions.push(vscode.languages.registerDefinitionProvider({ language: 'xslt' }, xsltDefintiionProvider));
 	context.subscriptions.push(vscode.languages.registerDefinitionProvider({ language: 'xspec' }, xspecDefinitionProvider));
 	// a variable the XSpec file declares: each declaration it may be - one for each x:like using a shared scenario
@@ -1899,6 +1903,7 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.workspace.textDocuments.filter((doc) => doc.languageId === 'sch' && doc.uri.scheme === 'file').forEach((doc) => schSymbolProvider.getDocumentSymbols(doc, false));
 	});
 	context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({ language: 'xspec' }, new XsltSemanticTokensProvider(XSpecConfiguration.configuration), legend));
+	context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({ language: 'xproc' }, new XsltSemanticTokensProvider(XProcConfiguration.configuration), legend));
 	context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({ language: 'bpmn' }, new XsltSemanticTokensProvider(XMLConfiguration.configuration), legend));
 	// an XML file: only its CDATA sections and namespace declarations - the rest keeps VS Code's XML grammar's colors (see XmlSemanticTokens)
 	XmlSemanticTokens.activate(context, legend);
@@ -1927,6 +1932,7 @@ export function activate(context: vscode.ExtensionContext) {
 	let dcpFormatter = new XMLDocumentFormattingProvider(DCPConfiguration.configuration);
 	let schFormatter = new XMLDocumentFormattingProvider(SchConfiguration.configuration);
 	let xspecFormatter = new XMLDocumentFormattingProvider(XSpecConfiguration.configuration);
+	let xprocFormatter = new XMLDocumentFormattingProvider(XProcConfiguration.configuration);
 
 	context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider('xslt',
 		xsltFormatter));
@@ -1936,7 +1942,7 @@ export function activate(context: vscode.ExtensionContext) {
 		xsltFormatter, '\n', '/'));
 
 	// Tab on an empty line, in XSLT and XML: to the indentation for its context (see the keybinding's 'when')
-	const tabFormatters: { [languageId: string]: XMLDocumentFormattingProvider } = { xslt: xsltFormatter, xspec: xspecFormatter, sch: schFormatter, dcp: dcpFormatter };
+	const tabFormatters: { [languageId: string]: XMLDocumentFormattingProvider } = { xslt: xsltFormatter, xspec: xspecFormatter, xproc: xprocFormatter, sch: schFormatter, dcp: dcpFormatter };
 	context.subscriptions.push(vscode.commands.registerCommand('xslt-xpath.tabToIndentation', () =>
 		XMLDocumentFormattingProvider.tabToIndentation(vscode.window.activeTextEditor, tabFormatters[vscode.window.activeTextEditor?.document.languageId ?? ''] ?? xmlFormatter)));
 
@@ -1974,6 +1980,13 @@ export function activate(context: vscode.ExtensionContext) {
 		xspecFormatter));
 	context.subscriptions.push(vscode.languages.registerOnTypeFormattingEditProvider('xspec',
 		xspecFormatter, '\n', '/'));
+
+	context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider('xproc',
+		xprocFormatter));
+	context.subscriptions.push(vscode.languages.registerDocumentRangeFormattingEditProvider('xproc',
+		xprocFormatter));
+	context.subscriptions.push(vscode.languages.registerOnTypeFormattingEditProvider('xproc',
+		xprocFormatter, '\n', '/'));
 
 	// used to locate bundled resources (xslt-resources) by task providers and code actions
 	SaxonTaskProvider.extensionURI = context.extensionUri;

@@ -16,6 +16,8 @@ import { HrefPaths } from './hrefPaths';
 import { RecordTypes } from './recordTypes';
 import { ModulePrefixes } from './modulePrefixes';
 import { StaticHrefs } from './staticHrefs';
+import { XProcAttribute, XProcElement, XProcLexing } from './xprocLexing';
+import { XProcScope } from './xprocScope';
 
 export enum DocumentTypes {
     XSLT,
@@ -24,7 +26,8 @@ export enum DocumentTypes {
 	DCP,
     SCH,
 	Other,
-	XSPEC
+	XSPEC,
+	XPROC
 }
 
 export enum XMLCharState {
@@ -146,6 +149,8 @@ interface XmlElement {
     inSchMessage?: boolean;
     // text content is an XPath expression (xsl:select)
     xpathText?: boolean;
+    // XProc: how the element, and its content, is read
+    xproc?: XProcElement;
 }
 
 export interface LanguageConfiguration {
@@ -275,6 +280,8 @@ export class XslLexer {
     // lexed is one
     private embeddedXsltPrefix = '';
     private tagIsEmbeddedXslt = false;
+    // XProc: how the attributes of the file's elements are read
+    private xproc: XProcLexing | undefined;
 
     // the prefix of the XSLT elements within another language, e.g. a Schematron schema - '' when there are none
     public get xsltPrefixWithin() {
@@ -330,6 +337,10 @@ export class XslLexer {
             // outermost element of a file sch:include includes, e.g. sch:pattern
             const root = /^(?:([^:]+):)?[^:]+$/.exec(rootName);
             this.setNativePrefix(root?.[1] ?? '');
+        } else if (this.languageConfiguration.docType === DocumentTypes.XPROC) {
+            // XProc: the prefix of p:declare-step or p:library - or none, with XProc as the default namespace
+            const root = /^(?:([^:]+):)?(?:declare-step|library|pipeline)$/.exec(rootName);
+            this.setNativePrefix(root ? root[1] ?? '' : this.languageConfiguration.nativePrefix);
         }
     }
 
@@ -936,6 +947,11 @@ export class XslLexer {
         let rootNamed = false;
         this.embeddedXsltPrefix = this.languageConfiguration.embeddedXslt ? XslLexer.schXsltPrefix(xsl) : '';
         this.tagIsEmbeddedXslt = false;
+        this.xproc = this.docType === DocumentTypes.XPROC ? new XProcLexing(xsl) : undefined;
+        // XProc: the element of the tag being read, its name, and how the attribute being read is read
+        let tagXProc: XProcElement | undefined;
+        let tagXProcName = '';
+        let xprocAttribute = XProcAttribute.Value;
         // the name of the top-level element the lexer is in, when it's native, e.g. phase in a Schematron schema
         let currentRootChildName = '';
         let contextGlobalStart = 0;
@@ -1126,6 +1142,19 @@ export class XslLexer {
                             if (isRootChildStartTag) {
                                 currentRootChildName = elementProperties.isNative ? elementProperties.nativeName : '';
                             }
+                            if (this.xproc) {
+                                // in inline content, an element with XProc's prefix isn't a step or an instruction
+                                const top = xmlElementStack.length - 1;
+                                tagXProc = isCloseTag ? xmlElementStack[top]?.xproc :
+                                    XProcLexing.element(xmlElementStack[nextState === XMLCharState.rStNoAtt ? top - 1 : top]?.xproc, elementProperties.isNative, elementProperties.nativeName);
+                                if (tagXProc && tagXProc.role !== 'xproc') {
+                                    elementProperties = { isNative: false, instructionType: GlobalInstructionType.Unknown, nativeName: '' };
+                                }
+                                tagXProcName = elementProperties.isNative ? elementProperties.nativeName : tokenChars.join('').trim();
+                                if (nextState === XMLCharState.rStNoAtt) {
+                                    xmlElementStack[top].xproc = tagXProc;
+                                }
+                            }
                             isNativeElement = elementProperties.isNative;
                             this.tagIsEmbeddedXslt = !!elementProperties.isEmbeddedXslt;
                             tagGlobalInstructionType = elementProperties.instructionType;
@@ -1236,7 +1265,18 @@ export class XslLexer {
                             attName = tokenChars.join('');
                             isDefaultModeAttribute = isNativeElement ? attName === 'default-mode' : attName === this.nativePrefix + ':default-mode';
                             let attributeNameToken = XSLTokenLevelState.attributeName;
-                            if (isNativeElement) {
+                            if (this.xproc && tagXProc) {
+                                xprocAttribute = this.xproc.attribute(tagXProc, tagXProcName, attName, this.nativePrefix, xsl.substring(this.charCount, this.charCount + 200));
+                                isDefaultModeAttribute = false;
+                                isXPathAttribute = xprocAttribute === XProcAttribute.XPath || xprocAttribute === XProcAttribute.Type;
+                                isTypeDeclarationAttribute = xprocAttribute === XProcAttribute.Type;
+                                isExpandTextAttribute = xprocAttribute === XProcAttribute.ExpandText;
+                                isGlobalInstructionName = xprocAttribute === XProcAttribute.Href;
+                                if (xprocAttribute === XProcAttribute.Xmlns) {
+                                    isXMLNSattribute = true;
+                                    attributeNameToken = XSLTokenLevelState.xmlnsName;
+                                }
+                            } else if (isNativeElement) {
                                 if (attName === 'as') {
                                     isXPathAttribute = true;
                                     isExpandTextAttribute = false;
@@ -1328,6 +1368,7 @@ export class XslLexer {
                             // the content of xsl:note (XSLT 4.0) is ignored, so it has no text value templates
                             expandTextValue = this.addToElementStack(isNativeElement && tagElementName === 'note' ? false : expandTextValue, xmlElementStack);
                             this.markSchMessage(isNativeElement, tagElementName, xmlElementStack);
+                            xmlElementStack[xmlElementStack.length - 1].xproc = tagXProc;
                             this.addCharTokenToResult(this.lineCharCount - 1, 1, XSLTokenLevelState.xmlPunctuation, result, nextState);
                             storeToken = false;
                             tokenChars = [];
@@ -1367,6 +1408,10 @@ export class XslLexer {
                                     XslLexer.tokensInsideToken(newToken, tokenChars.join('')).forEach((modeToken) => this.globalModeData.push({type: GlobalInstructionType.ModeTemplate, name: modeToken.value, token: modeToken, idNumber: 0, isDefaultMode: true}));
                                 }
                                 isDefaultModeAttribute = false;
+                            }
+                            if (this.xproc && isGlobalInstructionName && tagElementName === 'import-functions' && !XProcScope.isStylesheet(tokenChars.join(''))) {
+                                // XProc: the functions of an XQuery module, which isn't read
+                                isGlobalInstructionName = false;
                             }
                             if (isGlobalInstructionName || isGlobalInstructionMode) {
                                 let attValue = tokenChars.join('');                               
@@ -1527,7 +1572,11 @@ export class XslLexer {
                         case XMLCharState.sqAvt:
                         case XMLCharState.dqAvt:
                             let exit;
-                            if (isNativeElement) {
+                            if (this.xproc && tagXProc) {
+                                // XProc: in inline content, only where value templates are expanded
+                                const expand = tagXProc.role !== 'inline' || (expandTextValue ?? (xmlElementStack.length > 0 ? xmlElementStack[xmlElementStack.length - 1].expandText : true));
+                                exit = xprocAttribute === XProcAttribute.Avt && expand ? ExitCondition.CurlyBrace : ExitCondition.None;
+                            } else if (isNativeElement) {
                                 if (this.docType === DocumentTypes.DCP) {
                                     exit = ExitCondition.CurlyBrace;
                                 } else if (exit = attName.startsWith('_')) {
@@ -1586,7 +1635,9 @@ export class XslLexer {
                             let useTvt = xmlElementStack.length > 0 &&
                             xmlElementStack[xmlElementStack.length - 1].expandText &&
                             // Schematron: only in a message
-                            (this.docType !== DocumentTypes.SCH || !!xmlElementStack[xmlElementStack.length - 1].schMessage);
+                            (this.docType !== DocumentTypes.SCH || !!xmlElementStack[xmlElementStack.length - 1].schMessage) &&
+                            // XProc: only in inline content
+                            (this.docType !== DocumentTypes.XPROC || xmlElementStack[xmlElementStack.length - 1].xproc?.children === 'inline');
 
                             if (useTvt) {
                                 let p: LexPosition = {line: this.lineNumber, startCharacter: this.lineCharCount, documentOffset: this.charCount};
@@ -1698,6 +1749,9 @@ export class XslLexer {
             // Schematron: the prefixes of its XPath are those of sch:ns, e.g. for an included module's function f:lib
             const bindings = this.prefixBindings;
             XslLexer.schNamespaces(xsl).forEach((uri, prefix) => bindings.set(prefix, uri));
+        }
+        if (this.xproc && !this.xproc.isVersion1) {
+            this.globalInstructionData.push(...XProcScope.stepFunctions(xsl));
         }
         ModulePrefixes.resolve(this.globalInstructionData, this.prefixBindings);
         return result;
@@ -1843,7 +1897,8 @@ export class XslLexer {
                 expandTextValue = xmlElementStack[xmlElementStack.length - 1].expandText;
             }
             else {
-                expandTextValue = false;
+                // XProc: value templates are expanded in inline content unless they're turned off
+                expandTextValue = !!this.xproc && !this.xproc.isVersion1;
             }
         }
         xmlElementStack.push({ "expandText": expandTextValue });
@@ -1887,6 +1942,10 @@ export class XslLexer {
             } else if ((isRootChild || rootChildName === 'phase') && nativeName === 'let') {
                 instructionType = GlobalInstructionType.Variable;
             }
+        } else if (isNative && this.languageConfiguration.docType === DocumentTypes.XPROC) {
+            // XProc: a nested p:declare-step may import too. Its options and variables have local scope (see XProcScope)
+            nativeName = elementName.substring(this.nativePrefixLength);
+            instructionType = nativeName === 'import' ? GlobalInstructionType.Include : nativeName === 'import-functions' ? GlobalInstructionType.Import : GlobalInstructionType.Unknown;
         } else if (isNative && this.languageConfiguration.docType === DocumentTypes.XSPEC) {
             nativeName = elementName.substring(this.nativePrefixLength);
             if (isRootChild) {

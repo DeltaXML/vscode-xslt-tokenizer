@@ -122,15 +122,16 @@ export class XSpecConfiguration {
 }
 
 export class XProcConfiguration {
-	// initial configuration is for basic XProc support only
+	// XProc 3 pipelines and libraries: which attributes are XPath depends on the element (see XProcLexing)
 	public static configuration: LanguageConfiguration = {
-		expressionAtts: ['select', 'test'],
-		variableElementNames: ['p:variable', 'p:param'],
+		expressionAtts: [],
+		// as the linter compares them, with the prefix p (see XsltTokenDiagnostics.xsltElementName)
+		variableElementNames: ['p:variable', 'p:option'],
 		nativePrefix: 'p',
 		tvtAttributes: ['expand-text', 'inline-expand-text'],
 		nonNativeAvts: true,
-		docType: DocumentTypes.Other
-	}; 
+		docType: DocumentTypes.XPROC
+	};
 }
 
 export class XMLConfiguration {

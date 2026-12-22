@@ -327,7 +327,7 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 					const problem = HrefPaths.importProblem(data.name, document.fileName);
 					if (problem) {
 						importErrors.push({ data, problem });
-					} else if (this.docType !== DocumentTypes.XSPEC && !XsltSymbolProvider.parentImports.has(data)) {
+					} else if (this.docType !== DocumentTypes.XSPEC && this.docType !== DocumentTypes.XPROC && !XsltSymbolProvider.parentImports.has(data)) {
 						// XTSE0165: an xsl:package module can't be imported or included - as Saxon reports it
 						const target = HrefPaths.toPath(data.name, document.fileName);
 						const pkg = target ? ImportIndex.packageOf(target) : undefined;
@@ -539,7 +539,7 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 		const inheritHrefs = this.getImportHrefs(xsltPackages, importedGlobals1);
 		// not an XSpec file, whose x:description stylesheet is read as an import: the stylesheet it tests would be checked
 		// with it as its top-level stylesheet - and once it's deleted, report it as not found
-		if (update && document.languageId !== 'xspec') {
+		if (update && document.languageId !== 'xspec' && document.languageId !== 'xproc') {
 			if (matchingParent) {
 				const newInheritHres = localImportedHrefs.get(matchingParent)?.concat(inheritHrefs);
 				if (newInheritHres) {

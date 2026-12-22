@@ -20,7 +20,9 @@ export enum XSLTnamespaces {
 	XSLT,
 	IXSL,
 	// a 'java:' URI, e.g. java:java.lang.Math - Saxon-PE and EE call the class's methods (reflexive extension functions)
-	Java
+	Java,
+	// XProc's functions, e.g. p:urify() - known in XProc only, so it's not in FunctionData.namespaces
+	XProc
 }
 
 interface NamespaceData {

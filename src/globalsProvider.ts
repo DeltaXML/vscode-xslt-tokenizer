@@ -3,6 +3,7 @@ import { XslLexerLight } from "./xslLexerLight";
 import * as vscode from 'vscode';
 import {XSLTLightConfiguration, XSpecConfiguration, SchConfiguration} from './languageConfigurations';
 import { GlobalInstructionData, GlobalInstructionType, XslLexer } from "./xslLexer";
+import { XProcScope } from './xprocScope';
 import * as fs from 'fs';
 
 export interface GlobalImportData {
@@ -38,6 +39,9 @@ export class GlobalsProvider {
 				schLexer.analyse(text);
 				data = schLexer.globalInstructionData.filter((global) => [GlobalInstructionType.Function, GlobalInstructionType.Key, GlobalInstructionType.Accumulator,
 					GlobalInstructionType.Import, GlobalInstructionType.Include, GlobalInstructionType.UsePackage].includes(global.type));
+			} else if (/\.(xpl|xproc)$/i.test(href)) {
+				// an XProc library or pipeline that another imports
+				data = XProcScope.importedDeclarations(text);
 			} else {
 				data = lexer.analyseLight(text);
 			}

@@ -4,6 +4,8 @@
  *  Contributors:
  *  DeltaXML Ltd. - xsltTokenDiagnostics
  */
+import { XProcLexing } from './xprocLexing';
+import { XProcScope } from './xprocScope';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { XslLexer, XMLCharState, XSLTokenLevelState, GlobalInstructionData, GlobalInstructionType, DocumentTypes, LanguageConfiguration } from './xslLexer';
@@ -353,6 +355,10 @@ export class XsltTokenDiagnostics {
 	private static schXPath40 = false;
 	// an XPath document that isn't XPath 4.0: the 'Find Nodes with XPath' query file, set to XPath 3.1 (see XPathVersion)
 	private static xpath31 = false;
+	// the problems with a document's XML, not with its XPath or its vocabulary
+	private static readonly xmlErrors = new Set([ErrorType.ElementNesting, ErrorType.ElementNestingX, ErrorType.ParentLessText, ErrorType.ProcessingInstructionName,
+		ErrorType.MultiRoot, ErrorType.XMLName, ErrorType.XMLSyntax, ErrorType.XMLDeclaration, ErrorType.EntityName, ErrorType.XMLXMLNS, ErrorType.XMLAttributeName,
+		ErrorType.XMLAttributeXMLNS, ErrorType.XMLAttNameSyntax, ErrorType.XMLAttEqualExpected, ErrorType.XMLDupllicateAtt, ErrorType.XMLRootMissing, ErrorType.DTD]);
 	// the prefixes of functions that the stylesheet's processing system provides, e.g. Java extension functions: calls
 	// of functions with these prefixes aren't checked (the XSLT.validation.externalFunctionPrefixes setting)
 	private static externalFunctionPrefixes: string[] = [];
@@ -415,7 +421,8 @@ export class XsltTokenDiagnostics {
 				if (type === ValidationType.XMLElement) {
 					// TODO: when within literal result element, iterate up stack until we get to an XSLT instruction:
 					const expectedNames: string[] = elementStack && elementStack.length > 0 ? elementStack[elementStack.length - 1].expectedChildElements : ['xsl:transform', 'xsl:stylesheet', 'xsl:package'];
-					if ((prefix === 'xsl' || prefix === 'ixsl') && !isXSpec) {
+					// XProc: in inline content, an XSLT element is part of a document, e.g. a stylesheet for p:xslt
+					if ((prefix === 'xsl' || prefix === 'ixsl') && !isXSpec && docType !== DocumentTypes.XPROC) {
 						if (isSchematron) {
 							// TODO: check xslt elements within schematron
 							valid = NameValidationError.None;
@@ -1006,6 +1013,22 @@ export class XsltTokenDiagnostics {
 			inheritedPrefixes = inheritedPrefixes.concat(['array', 'map', 'math', 'xs', 'fn', 'xsl', 'ixsl']);
 		}
 
+		// the depth of the global declarations: the outermost element's children - XProc has none, as an option or variable of
+		// the outermost element too is in scope only in what follows it
+		const globalDepth = docType === DocumentTypes.XPROC ? 0 : 1;
+		// XProc: the elements whose variables are in scope - of those outside the innermost p:declare-step, only the static options
+		const xprocStatics = docType === DocumentTypes.XPROC ? XProcScope.staticOptions(documentText) : undefined;
+		const variableStack = (): ElementData[] => {
+			if (!xprocStatics) {
+				return elementStack;
+			}
+			let step = elementStack.length - 1;
+			while (step > 0 && elementStack[step].symbolName !== 'p:declare-step') {
+				step--;
+			}
+			return step < 1 ? elementStack : elementStack.map((element, i) => i > step ? element : { ...element, currentVariable: undefined, variables: element.variables.filter((v) => xprocStatics.has(v.name)) });
+		};
+
 		// an element popped from elementStack, by its close tag - or by the close tag of an ancestor when it isn't
 		// closed itself: the checks of its content, its outline symbol and the variables in scope after it
 		const closeElement = (poppedData: ElementData, endToken: BaseToken) => {
@@ -1044,7 +1067,7 @@ export class XsltTokenDiagnostics {
 				if (docType === DocumentTypes.DCP) {
 					importedGlobalVarNames.push(poppedData.currentVariable.name);
 					globalVariableData.push(poppedData.currentVariable);
-				} else if (elementStack.length > 1) {
+				} else if (elementStack.length > globalDepth) {
 					// reset inscope variables - unless at global-variable stack-level
 					inScopeVariablesList.push(poppedData.currentVariable);
 				}
@@ -1155,7 +1178,7 @@ export class XsltTokenDiagnostics {
 						tagIsForeignSch = !!schForeign?.has(document.offsetAt(new vscode.Position(token.line, token.startCharacter)));
 						if (onRootStartTag && elementStack.length === 0 && writtenElementName.includes(':')) {
 							rootXsltPrefix = writtenElementName.substring(0, writtenElementName.indexOf(':'));
-						} else if (onRootStartTag && elementStack.length === 0 && !isSchematron && docType !== DocumentTypes.XSPEC) {
+						} else if (onRootStartTag && elementStack.length === 0 && !isSchematron && docType !== DocumentTypes.XSPEC && docType !== DocumentTypes.XPROC) {
 							// e.g. <stylesheet xmlns="http://www.w3.org/1999/XSL/Transform">: XSLT is the default namespace
 							rootXsltPrefix = '';
 						}
@@ -1268,6 +1291,19 @@ export class XsltTokenDiagnostics {
 										}
 									});
 								}
+								if (docType === DocumentTypes.XPROC && onRootStartTag) {
+									// the known namespaces, and XProc's own - and those whose functions aren't known: XML Calabash's, or
+									// any other, when there's a p:import-functions for an XQuery module
+									const importsOthers = XProcScope.importsOtherFunctions(documentText);
+									rootXmlnsBindings.forEach(([pfx, namespaceURI]) => {
+										const xsltType = namespaceURI === XProcLexing.namespace ? XSLTnamespaces.XProc : FunctionData.namespaceType(namespaceURI);
+										if (xsltType !== undefined) {
+											xsltPrefixesToURIs.set(pfx, xsltType);
+										} else if (importsOthers || /^https?:\/\/(xmlcalabash\.com|nineml\.(org|com))\//.test(namespaceURI)) {
+											XsltTokenDiagnostics.externalFunctionPrefixes = XsltTokenDiagnostics.externalFunctionPrefixes.concat([pfx]);
+										}
+									});
+								}
 								if (docType === DocumentTypes.SCH && onRootStartTag) {
 									// the known namespaces, e.g. xs for xs:integer: those of sch:ns, and those declared on the
 									// schema for its XSLT elements - whether a prefix applies is checked separately (see xpathPrefixes)
@@ -1337,7 +1373,7 @@ export class XsltTokenDiagnostics {
 								let xsltAttsWithNameErrors: string[] = [];
 								// in XSpec, an XSLT element, e.g. in x:context, is user content
 								const attrValType = docType === DocumentTypes.XSPEC ? (tagType !== TagType.XMLstart && !tagIsForeignXSpec && tagElementName.startsWith('x:') ? ValidationType.XSLTAttribute : ValidationType.XMLAttribute) :
-									tagElementName.startsWith('xsl:') ? ValidationType.XSLTAttribute : ValidationType.XMLAttribute;
+									tagElementName.startsWith('xsl:') && docType !== DocumentTypes.XPROC ? ValidationType.XSLTAttribute : ValidationType.XMLAttribute;
 
 								let tunnelAttributeFound = false;
 								const checkPendingErrors = pendingTemplateParamErrors.length !== 0;
@@ -1508,7 +1544,7 @@ export class XsltTokenDiagnostics {
 									const childSymbols: vscode.DocumentSymbol[] = XsltTokenDiagnostics.initChildrenSymbols(tagAttributeSymbols);
 
 									if (variableData !== null) {
-										if (elementStack.length > 1 && !isAbstractParam(tagElementName) && !isInstanceParam(tagElementName)) {
+										if (elementStack.length > globalDepth && !isAbstractParam(tagElementName) && !isInstanceParam(tagElementName)) {
 											xsltVariableDeclarations.push(variableData.token);
 										}
 										if (startTagToken) {
@@ -1532,7 +1568,7 @@ export class XsltTokenDiagnostics {
 									// self-closed tag: xmlns declarations on this are no longer in scope
 									inheritedPrefixes = inheritedPrefixesCopy;
 									if (variableData !== null) {
-										if (elementStack.length > 1) {
+										if (elementStack.length > globalDepth) {
 											if (docType === DocumentTypes.DCP) {
 												importedGlobalVarNames.push(variableData.name);
 												globalVariableData.push(variableData);
@@ -2455,13 +2491,13 @@ export class XsltTokenDiagnostics {
 							}
 							// don't include any current pending variable declarations when resolving
 							let globalVarName: string | null = null;
-							if (tagType === TagType.XSLTvar && elementStack.length === 1) {
+							if (tagType === TagType.XSLTvar && elementStack.length === 1 && docType !== DocumentTypes.XPROC) {
 								// XSLT 4.0: a global variable may refer to itself within an inline function, e.g. a recursive
 								// function - Saxon 13 also allows it in XSLT 3.0 - elsewhere it's circular, e.g. select="$x + 1"
 								globalVarName = XsltTokenDiagnostics.isInInlineFunctionBody(allTokens, index) ? null : tagIdentifierName;
 							}
 							let unResolvedToken = XsltTokenDiagnostics.resolveXPathVariableReference(globalVarName, document, importedGlobalVarNames, token, xpathVariableCurrentlyBeingDefined, inScopeXPathVariablesList,
-								xpathStack, inScopeVariablesList, elementStack);
+								xpathStack, inScopeVariablesList, variableStack());
 							// in an attribute of xsl:catch, e.g. select="$err:description": its error variables, which are in scope in its
 							// content from the end of its start tag (try-019)
 							const isCatchVariable = unResolvedToken !== null && tagElementName === 'xsl:catch' && XsltTokenDiagnostics.isCatchVariable(unResolvedToken.value,
@@ -3738,6 +3774,19 @@ export class XsltTokenDiagnostics {
 			const usedInIncludes = SchIncludes.instance.namesUsedIn(document.fileName);
 			xsltVariableDeclarations = xsltVariableDeclarations.filter((token) => !usedInIncludes.has(document.getText(new vscode.Range(token.line, token.startCharacter, token.line, token.startCharacter + token.length)).replace(/^["']|["']$/g, '').trim()));
 		}
+		if (docType === DocumentTypes.XPROC) {
+			const external = XProcScope.externalOptions(documentText);
+			xsltVariableDeclarations = xsltVariableDeclarations.filter((token) => {
+				const offset = document.offsetAt(new vscode.Position(token.line, token.startCharacter));
+				return !external.some(({ start, end }) => offset > start && offset < end);
+			});
+			if (XProcLexing.isVersion1Root(parseXml(documentText))) {
+				// XProc 1.0 isn't supported: only problems with its XML are reported
+				xsltVariableDeclarations = [];
+				unresolvedXsltVariableReferences = [];
+				problemTokens = problemTokens.filter((token) => XsltTokenDiagnostics.xmlErrors.has(token.error!));
+			}
+		}
 		let variableRefDiagnostics = XsltTokenDiagnostics.getDiagnosticsFromUnusedVariableTokens(document, xsltVariableDeclarations, unresolvedXsltVariableReferences, includeOrImport);
 		if (docType === DocumentTypes.XSLT && !hasItemTypes) {
 			XsltTokenDiagnostics.checkNotesBeforeXSLT40(document, problemTokens);
@@ -3852,6 +3901,11 @@ export class XsltTokenDiagnostics {
 			});
 		}
 		let allDiagnostics = XsltTokenDiagnostics.appendDiagnosticsFromProblemTokens(variableRefDiagnostics, problemTokens);
+		if (docType === DocumentTypes.XPROC) {
+			// a step type is recorded as the function XML Calabash makes for it (see XProcScope.stepFunctions)
+			allDiagnostics.forEach((d) => d.message = d.message.replace(/^XSLT: Duplicate function name and arity: '(.*)#\d+'$/, "XProc: XS0036: the step type '$1' is declared more than once"));
+			allDiagnostics = allDiagnostics.filter((d, i) => !d.message.startsWith('XProc: XS0036') || allDiagnostics.findIndex((e) => e.message === d.message && e.range.isEqual(d.range)) === i);
+		}
 		if ((docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) && StaticHrefs.hasUnresolved(documentText)) {
 			XsltTokenDiagnostics.allowForUnresolvedImports(allDiagnostics);
 		}
@@ -4945,6 +4999,9 @@ export class XsltTokenDiagnostics {
 					case XSLTnamespaces.IXSL:
 						isValid = FunctionData.ixsl.indexOf(fNameParts[1]) > -1;
 						break;
+					case XSLTnamespaces.XProc:
+						isValid = XProcLexing.functions.includes(fNameParts[1]);
+						break;
 					case XSLTnamespaces.Saxon:
 					case XSLTnamespaces.ExpathArchive:
 					case XSLTnamespaces.ExpathBinary:
@@ -4983,6 +5040,9 @@ export class XsltTokenDiagnostics {
 						break;
 					case XSLTnamespaces.IXSL:
 						isValid = FunctionData.ixsl.indexOf(fNameParts[1]) > -1;
+						break;
+					case XSLTnamespaces.XProc:
+						isValid = XProcLexing.functions.includes(fNameParts[1]);
 						break;
 					case XSLTnamespaces.Saxon:
 					case XSLTnamespaces.ExpathArchive:
@@ -5226,6 +5286,10 @@ export class XsltTokenDiagnostics {
 			// XSLT element, e.g. xsl:function, as xsl:function
 			const isXslt = colon > 0 && name.substring(0, colon) === XsltTokenDiagnostics.schXsltPrefixOf(document);
 			return (isXslt ? 'xsl:' : 'sch:') + name.substring(colon + 1);
+		}
+		if (document.languageId === 'xproc') {
+			// an XProc element, with the prefix of the outermost element, or none, is compared as p:option
+			return 'p:' + name.substring(colon + 1);
 		}
 		if (document.languageId !== 'xslt') {
 			return name;
