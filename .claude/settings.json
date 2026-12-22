@@ -172,7 +172,9 @@
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --grep \"Lexical < in XPath\")",
       "Bash(awk 'NR>=170 && NR<=240' src/xsltTokenDiagnostics.ts)",
       "Bash(node scripts/run-vscode-tests.js --extensionDevelopmentPath=. --run out/test/vscode-ext/xdocNotes.test.js --run out/test/vscode-ext/xdocHighlighting.test.js --run out/test/vscode-ext/renameEnumValues.test.js --run out/test/vscode-ext/renameRecordFields.test.js)",
-      "Bash(xmllint --noout xslt40-notes.xml xslt40-records.xml editing-xslt.xml features.xml ai-assistants.xml)"
+      "Bash(xmllint --noout xslt40-notes.xml xslt40-records.xml editing-xslt.xml features.xml ai-assistants.xml)",
+      "Bash(cd /Users/phil.fearon/dev/vscode-xslt-tokenizer; *)",
+      "Bash(bash /private/tmp/claude-502/s/335256255573/scratchpad/nav.sh)"
     ],
     "additionalDirectories": [
       "/Users/phil.fearon/Documents/github/xdm-viewer/tests",

@@ -10,6 +10,7 @@
 import * as vscode from 'vscode';
 import { XProcAttribute, XProcLexing } from './xprocLexing';
 import { XProcHover } from './xprocHover';
+import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
 import { XProcNode, XProcSignature, XProcSignatures } from './xprocSignatures';
 import { XProcOption, XProcPort, xprocStepNamespaces } from './xprocSteps';
@@ -379,7 +380,7 @@ export class XProcCompletions {
 		});
 		const core = XProcSignatures.coreElement(node);
 		if (core || node.isXProc) {
-			core?.attributes.forEach((name) => add(name, core.required?.includes(name) ? '0' : '1', '$1', XProcCompletions.coreValues(node, name).length > 0 || (node.localName === 'with-option' && name === 'name') || (node.localName === 'with-input' && name === 'port')));
+			core?.attributes.forEach((name) => add(name, core.required?.includes(name) ? '0' : '1', '$1', XProcCompletions.coreValues(node, name).length > 0 || name === 'pipe' || name === 'depends' || node.localName === 'pipe' || (node.localName === 'with-option' && name === 'name') || (node.localName === 'with-input' && name === 'port')));
 			(core ? [] : XProcSignatures.stepAttributes).forEach((name) => add(name, '2'));
 			XProcSignatures.commonAttributes.forEach((name) => add(name, '3', '$1', name === 'expand-text'));
 		} else {
@@ -418,6 +419,9 @@ export class XProcCompletions {
 			const known = [XProcLexing.namespace, 'http://www.w3.org/2001/XMLSchema', 'http://www.w3.org/ns/xproc-step', xprocStepNamespaces.cx, xprocStepNamespaces.ex];
 			return XProcCompletions.valueItems(document, tag, offset, text, known, vscode.CompletionItemKind.Module);
 		}
+		if (node.localName !== 'pipe' && (attribute === 'depends' && node.isXProc || attribute.endsWith(':depends'))) {
+			return XProcCompletions.connectionValues(document, tag, node, offset, text) ?? [];
+		}
 		if (step) {
 			const option = step.options.find((o) => o.name === attribute);
 			const values = option ? XProcSignatures.optionValues(option) : attribute === 'expand-text' && node.isXProc ? ['true', 'false'] : undefined;
@@ -440,12 +444,37 @@ export class XProcCompletions {
 			});
 			return items;
 		}
+		const connection = XProcCompletions.connectionValues(document, tag, node, offset, text);
+		if (connection) {
+			return connection;
+		}
 		return XProcCompletions.valueItems(document, tag, offset, text, node.isXProc ? XProcCompletions.coreValues(node, attribute) : attribute.endsWith(':expand-text') ? ['true', 'false'] : []);
 	}
 
-	// each value replaces the whole attribute value - or for a list of content types, the one at the cursor
+	// the steps and ports in scope: for p:pipe's step and port, a pipe attribute, or depends
+	private static connectionValues(document: vscode.TextDocument, tag: OpenTag, node: XProcNode, offset: number, text: string): vscode.CompletionItem[] | undefined {
+		const attribute = tag.attribute!;
+		const isDepends = attribute === 'depends' || attribute.endsWith(':depends');
+		const isPipe = node.isXProc && node.localName === 'pipe';
+		if (!isDepends && !(attribute === 'pipe' && node.isXProc && node.item.children === 'bindings') && !(isPipe && (attribute === 'step' || attribute === 'port'))) {
+			return undefined;
+		}
+		const steps = XProcNavigation.readable(document, tag.start + 1, isDepends);
+		const kind = vscode.CompletionItemKind.Reference;
+		if (isPipe && attribute === 'port') {
+			const name = node.element.attributes.get('step') ?? /^[^<>]*?\sstep\s*=\s*["']([^"']*)["']/.exec(text.substring(offset))?.[1];
+			return XProcCompletions.valueItems(document, tag, offset, text, [...new Set(steps.filter(({ step }) => name === undefined || step === name.trim()).flatMap(({ ports }) => ports))], kind);
+		}
+		const values = attribute === 'pipe' ? steps.flatMap(({ step, ports, element }) => [{ value: `@${step}`, element }, ...ports.map((port) => ({ value: `${port}@${step}`, element }))]) :
+			steps.map(({ step, element }) => ({ value: step, element }));
+		const items = XProcCompletions.valueItems(document, tag, offset, text, values.map(({ value }) => value), kind);
+		items.forEach((item, i) => item.detail = values[i].element);
+		return items;
+	}
+
+	// each value replaces the whole attribute value - or for a list, e.g. of content types, the one at the cursor
 	private static valueItems(document: vscode.TextDocument, tag: OpenTag, offset: number, text: string, values: string[], kind = vscode.CompletionItemKind.EnumMember): vscode.CompletionItem[] {
-		const isList = tag.attribute === 'content-types';
+		const isList = tag.attribute === 'content-types' || tag.attribute === 'pipe' || /(^|:)depends$/.test(tag.attribute!);
 		const start = isList ? offset - /\S*$/.exec(tag.typed)![0].length : tag.from;
 		const quote = text.charAt(tag.from - 1);
 		const rest = new RegExp(isList ? `^[^\\s${quote}<]*` : `^[^${quote}<\\n]*(?=${quote})`).exec(text.substring(offset, offset + 500))?.[0] ?? '';

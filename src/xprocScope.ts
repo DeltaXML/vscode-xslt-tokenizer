@@ -73,6 +73,10 @@ export class XProcScope {
 		let onlyStatic = false;
 		for (let node = XProcSignatures.openNode(text.substring(0, inTag ? tagStart : offset)); node; node = node.parent) {
 			const isLibrary = node.localName === 'library';
+			if (node.item.role === 'inline') {
+				// a pipeline that's a document, e.g. for p:run
+				continue;
+			}
 			[...node.element.children].reverse().filter((child) => ['option', 'variable'].some((name) => XProcLexing.childrenNamed(node!.element, name).includes(child))).forEach((child) => {
 				const name = child.attributes.get('name')?.trim();
 				if (name && !variables.has(name) && (!onlyStatic || isLibrary || XProcScope.isTrue(child.attributes.get('static')))) {

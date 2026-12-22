@@ -44,6 +44,7 @@ import { SaxonJsTaskProvider } from './saxonJsTaskProvider';
 import { SaxonCTaskProvider } from './saxonCTaskProvider';
 import { XProcCompletions } from './xprocCompletions';
 import { XProcHover } from './xprocHover';
+import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
 import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
 import { SelectionType, XsltSymbolProvider } from './xsltSymbolProvider';
@@ -573,8 +574,10 @@ export function activate(context: vscode.ExtensionContext) {
 			(completionContext.triggerKind === vscode.CompletionTriggerKind.TriggerCharacter ? undefined : xprocDefinitionProvider.provideCompletionItems(document, position, token, completionContext))
 	}, '<', '"', '\''));
 	context.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'xproc' }, {
-		provideHover: (document, position, token) => XProcHover.hover(document, position) ?? xprocHoverProvider.provideHover(document, position, token)
+		provideHover: (document, position, token) => XProcHover.hover(document, position) ?? XProcNavigation.hover(document, position) ?? xprocHoverProvider.provideHover(document, position, token)
 	}));
+	// Go to Definition, Find All References, Rename and links
+	XProcNavigation.register(context, xprocDefinitionProvider);
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('xproc', { provideCodeActions: (document, _range, actionContext) => XProcProblems.codeActions(document, actionContext.diagnostics) },
 		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
 	// '"', "'" and '<' for the parameters of a named template, in an xsl:call-template

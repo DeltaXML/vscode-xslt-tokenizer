@@ -30,7 +30,7 @@ suite('XProc steps', () => {
 	suiteTeardown(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 	const open = async (content: string) => vscode.workspace.openTextDocument(vscode.Uri.file(file(`test${count++}.xpl`, content)));
-	const pipeline = (body: string) => `<p:declare-step ${xmlns} version="3.1">\n  <p:import href="library.xpl"/>\n  ${body}\n</p:declare-step>`;
+	const pipeline = (body: string) => `<p:declare-step ${xmlns} version="3.1">\n  <p:import href="library.xpl"/>\n  <p:input port="source"/>\n  ${body}\n</p:declare-step>`;
 	const problems = async (body: string) => {
 		const document = await open(pipeline(body));
 		return XProcProblems.problems(document).map((d) => `${document.getText(d.range)}: ${d.message.replace(/^XProc: /, '')}`);
@@ -66,7 +66,7 @@ suite('XProc steps', () => {
 <p:xslt parameters="map{}" populate-default-collection="1"><p:documentation>x</p:documentation><p:with-input port="stylesheet" href="a.xsl"/></p:xslt>
 <p:insert position="after"><p:with-input port="insertion"><b/></p:with-input></p:insert>
 <ex:step size="3" mode="slow" p:message="m" cx:any="x"><p:with-input port="more"><p:empty/></p:with-input></ex:step><ex:deep/>
-<p:choose><p:when test="1" timeout="3"><p:identity/></p:when></p:choose><p:invisible-xml><p:with-input port="grammar"><p:empty/></p:with-input></p:invisible-xml>`), []);
+<p:choose><p:when test="1" timeout="3"><p:identity><p:with-input><b/></p:with-input></p:identity></p:when></p:choose><p:invisible-xml><p:with-input port="grammar"><p:empty/></p:with-input></p:invisible-xml>`), []);
 	});
 
 	test('options: unknown, missing, set twice, static, and values that aren\'t allowed', async () => {
@@ -107,13 +107,13 @@ suite('XProc steps', () => {
 		await hasOne('<p:if><p:identity/></p:if>', 'p:if: XS0038');
 		await hasOne('<p:option name="a" required="true" select="1"/>', 'p:option: XS0017');
 		await hasOne('<p:identity><p:with-input href="a.xml"><a/></p:with-input></p:identity>', 'a: XS0081');
-		await hasOne('<p:identity><p:with-input href="a.xml" pipe="b"/></p:identity>', 'p:with-input: XS0085');
+		await hasOne('<p:identity><p:with-input href="a.xml" pipe="source"/></p:identity>', 'p:with-input: XS0085');
 	});
 
 	test('nothing in inline content, p:pipeinfo or XProc 1.0, and with other prefixes for XProc', async () => {
 		assert.deepEqual(await problems('<p:pipeinfo><p:delete/></p:pipeinfo><p:identity><p:with-input><p:inline><p:delete foo="1"/></p:inline></p:with-input></p:identity>'), []);
 		assert.deepEqual(XProcProblems.problems(await open('<p:declare-step xmlns:p="http://www.w3.org/ns/xproc" version="1.0"><p:delete/></p:declare-step>')), []);
-		assert.lengthOf(XProcProblems.problems(await open('<declare-step xmlns="http://www.w3.org/ns/xproc" version="3.0"><delete/></declare-step>')), 1);
+		assert.lengthOf(XProcProblems.problems(await open('<declare-step xmlns="http://www.w3.org/ns/xproc" version="3.0"><input port="source"/><delete/></declare-step>')), 1);
 		assert.deepEqual(await problems('<p:delete xmlns:q="http://www.w3.org/ns/xproc"><q:with-option name="match" select="1"/></p:delete>'), []);
 	});
 

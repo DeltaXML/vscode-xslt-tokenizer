@@ -24,6 +24,8 @@ export interface XProcSignature extends XProcStep {
 	staticOptions?: string[];
 	// where it's declared, when it's not a standard step
 	declaredIn?: string;
+	// where its p:declare-step starts, in the file that's declared in
+	start?: number;
 }
 
 // an element of a pipeline, with its role (see XProcLexing.element)
@@ -87,10 +89,12 @@ export class XProcSignatures {
 	private static readonly standard = new Map<string, XProcSignature>();
 	private static readonly extension = new Map<string, XProcSignature>();
 	// what each imported file declares, while its text is the same
-	private static readonly importCache = new Map<string, { text: string, steps: [string, XProcSignature][], imports: string[] }>();
+	private static readonly importCache = new Map<string, { text: string, steps: [string, XProcSignature][], options: { name: string, start: number }[], imports: string[] }>();
 
 	// for each step type that's in scope: undefined where it's declared more than once
 	private readonly steps = new Map<string, XProcSignature | undefined>();
+	// the public static options of the libraries imported, each with its file and where its p:option starts
+	public readonly importedOptions = new Map<string, { file: string, start: number }>();
 	// false when something imported can't be read, so that a step that's not known may still be declared
 	public complete = true;
 
@@ -138,6 +142,7 @@ export class XProcSignatures {
 			}
 			// one declared in the file itself is used first
 			imported.steps.filter(([key]) => !this.steps.has(key)).forEach(([key, step]) => this.steps.set(key, step));
+			imported.options.filter(({ name }) => !this.importedOptions.has(name)).forEach(({ name, start }) => this.importedOptions.set(name, { file: path, start }));
 			imported.imports.forEach((nested) => importFrom(nested, path));
 		};
 		[...new Set([root, ...XProcLexing.steps(root)])].flatMap((element) => XProcSignatures.importHrefs(element)).forEach((href) => importFrom(href, fileName));
@@ -308,7 +313,9 @@ export class XProcSignatures {
 		const declared = isLibrary ? XProcLexing.childrenNamed(root, 'declare-step').filter((step) => step.attributes.get('visibility')?.trim() !== 'private') : [root];
 		const steps = declared.map((step) => XProcSignatures.fromDeclaration(step)).filter((step) => !!step);
 		steps.forEach(([, step]) => step.declaredIn = path);
-		const result = { text, steps, imports: isLibrary ? XProcSignatures.importHrefs(root) : [] };
+		const options = !isLibrary ? [] : XProcLexing.childrenNamed(root, 'option').filter((option) => option.attributes.get('visibility')?.trim() !== 'private' && option.attributes.has('name'))
+			.map((option) => ({ name: option.attributes.get('name')!.trim(), start: option.start }));
+		const result = { text, steps, options, imports: isLibrary ? XProcSignatures.importHrefs(root) : [] };
 		XProcSignatures.importCache.set(path, result);
 		return result;
 	}
@@ -333,7 +340,7 @@ export class XProcSignatures {
 		const documentation = XProcLexing.childrenNamed(element, 'documentation')[0];
 		const textOf = (e: XmlElement): string => e.text + e.children.map((child) => ' ' + textOf(child)).join('');
 		return [XProcSignatures.keyOf(element, type), {
-			type, description: documentation ? textOf(documentation).replace(/\s+/g, ' ').trim() : '', inputs: ports('input'), outputs: ports('output'),
+			type, start: element.start, description: documentation ? textOf(documentation).replace(/\s+/g, ' ').trim() : '', inputs: ports('input'), outputs: ports('output'),
 			options: options.map((option): XProcOption => {
 				const values = option.attributes.get('values');
 				return {

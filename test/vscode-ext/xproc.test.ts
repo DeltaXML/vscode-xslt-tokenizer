@@ -42,7 +42,8 @@ suite('XProc', () => {
 		assert.strictEqual(document.languageId, 'xproc');
 		return (await moduleDiagnostics.call(XsltSymbolProvider, document, false, XProcConfiguration.configuration)).map((d) => `${document.getText(d.range)}: ${d.message}`);
 	};
-	const pipeline = (body: string, version = '3.1') => `<p:declare-step ${xprocNs} version="${version}">\n${body}\n</p:declare-step>`;
+	// with an input for the first step to read, unless the body or XProc 1.0 has its own
+	const pipeline = (body: string, version = '3.1') => `<p:declare-step ${xprocNs} version="${version}">${version === '1.0' || body.startsWith('<p:input') ? '' : '<p:input port="source"/>'}\n${body}\n</p:declare-step>`;
 	const concerning = (reported: string[], text: string) => reported.filter((m) => m.includes(text));
 
 	test('a pipeline with options, variables, inline content and XProc functions has no problems', async () => {
@@ -63,7 +64,7 @@ suite('XProc', () => {
 
 	test('a nested step sees only the static options outside it', async () => {
 		const reported = await problems(pipeline(`<p:option name="s" static="true" select="1"/><p:option name="d" select="2"/>
-<p:declare-step type="ex:n"><p:identity message="{$s}"/><p:identity message="{$d}"/></p:declare-step>
+<p:declare-step type="ex:n"><p:input port="source"/><p:identity message="{$s}"/><p:identity message="{$d}"/></p:declare-step>
 <ex:n p:message="{$d}"/>`));
 		assert.lengthOf(reported, 1, reported.join('\n'));
 		assert.match(reported[0], /^\$d: /);
@@ -110,12 +111,12 @@ suite('XProc', () => {
 	});
 
 	test('formatting indents nested steps', async () => {
-		const document = await open(pipeline('<p:group>\n<p:identity/>\n</p:group>'));
+		const document = await open(pipeline('<p:input port="source"/>\n<p:group>\n<p:identity/>\n</p:group>'));
 		const edits = new XMLDocumentFormattingProvider(XProcConfiguration.configuration).provideDocumentFormattingEdits(document, { tabSize: 2, insertSpaces: true }, new vscode.CancellationTokenSource().token) as vscode.TextEdit[];
 		const lines = document.getText().split('\n');
 		[...edits].sort((a, b) => b.range.start.compareTo(a.range.start)).forEach((e) => {
 			lines[e.range.start.line] = lines[e.range.start.line].substring(0, e.range.start.character) + e.newText + lines[e.range.start.line].substring(e.range.end.character);
 		});
-		assert.deepEqual(lines.slice(1, 4), ['  <p:group>', '    <p:identity/>', '  </p:group>']);
+		assert.deepEqual(lines.slice(2, 5), ['  <p:group>', '    <p:identity/>', '  </p:group>']);
 	});
 });

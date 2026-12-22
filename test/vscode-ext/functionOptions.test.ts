@@ -41,7 +41,8 @@ async function problems(body: string, version = '3.0') {
 	xslLexer.provideCharLevelState = true;
 	const allTokens = xslLexer.analyse(document.getText());
 	const docType = xslLexer.isXSLT40 ? DocumentTypes.XSLT40 : DocumentTypes.XSLT;
-	const diagnostics = XsltTokenDiagnostics.calculateDiagnostics(XSLTConfiguration.configuration, docType, document, allTokens, xslLexer.globalInstructionData, [], []);
+	// its own version, as for the linter: the shared configuration has that of the last document used for completion
+	const diagnostics = XsltTokenDiagnostics.calculateDiagnostics({ ...XSLTConfiguration.configuration, isVersion4: xslLexer.isXSLT40 }, docType, document, allTokens, xslLexer.globalInstructionData, [], []);
 	const severity = (d: vscode.Diagnostic) => d.severity === vscode.DiagnosticSeverity.Error ? 'error' : d.severity === vscode.DiagnosticSeverity.Warning ? 'warning' : 'other';
 	return { document, found: diagnostics.filter((d) => d.severity !== vscode.DiagnosticSeverity.Hint).map((d) => [severity(d), d.message, document.getText(d.range)]) };
 }

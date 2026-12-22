@@ -9,6 +9,7 @@
  */
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { XProcConnections } from './xprocConnections';
 import { XProcLexing } from './xprocLexing';
 import { XProcNode, XProcSignatures } from './xprocSignatures';
 import { XProcOption } from './xprocSteps';
@@ -20,7 +21,7 @@ interface Problem { message: string, start: number, end: number, fix?: Fix }
 // XProc 3: how each step is used, compared with its declaration - its options and input ports - and the attributes of
 // XProc's other elements. Each is a static error that XML Calabash 3.1.4 reports with the same code, or for an option's
 // literal value, the error it has when the step runs. Not checked: a step whose declaration isn't known, as something
-// imported can't be read, and what depends on the connections between steps, e.g. a primary input that isn't connected
+// imported can't be read. The connections between steps are checked by XProcConnections
 export class XProcProblems {
 	public static readonly fixable = 'xproc-fixable';
 	private static readonly maxListed = 12;
@@ -71,6 +72,10 @@ export class XProcProblems {
 		}
 	}
 
+	public static isFile(fileName: string): boolean {
+		return !!fs.statSync(fileName, { throwIfNoEntry: false })?.isFile();
+	}
+
 	public static signatures(document: vscode.TextDocument, root: XmlElement | undefined): XProcSignatures {
 		return new XProcSignatures(root, document.uri.scheme === 'file' ? document.fileName : undefined, XProcProblems.readFile);
 	}
@@ -112,6 +117,8 @@ export class XProcProblems {
 				}
 			}
 		}
+		// the connections between steps
+		problems.push(...new XProcConnections(text, root, signatures).problems());
 		return problems;
 	}
 
