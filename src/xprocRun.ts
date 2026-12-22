@@ -50,10 +50,10 @@ export class XProcRun {
 		context.subscriptions.push(vscode.tasks.registerTaskProvider(XProcTaskProvider.type, new XProcTaskProvider()),
 			vscode.commands.registerCommand(XProcRun.runCommand, async () => {
 				const document = XProcRun.activePipeline('Quick Run XProc');
-				if (!document || !XProcRun.isCalabashFound('Quick Run XProc')) {
+				if (!document) {
 					return;
 				}
-				const found = await XProcRun.taskFor(document, 'Quick Run XProc');
+				const found = await XProcRun.taskFor(document, 'Quick Run XProc', (definition) => XProcRun.isCalabashFound('Quick Run XProc', definition, show));
 				const task = found ? await XProcRun.savedTask(found.label) : undefined;
 				if (!found) {
 					return;
@@ -98,12 +98,20 @@ export class XProcRun {
 		return document;
 	}
 
-	private static isCalabashFound(commandName: string): boolean {
-		const setting = `${XProcTaskProvider.section}.${XProcTaskProvider.setting}`;
-		const calabashPath = XProcTaskProvider.settingPath();
-		if (XProcTaskProvider.jar(calabashPath)) {
+	// the XML Calabash the task runs is there - or it's not known until the task runs, from a variable in its path. If not,
+	// says so: for the setting, or for the task's own path
+	private static isCalabashFound(commandName: string, task: vscode.TaskDefinition, show: (label: string) => void): boolean {
+		const calabashPath = XProcTaskProvider.calabashPath(task, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+		if (XProcTaskProvider.jar(calabashPath) || calabashPath?.includes('${')) {
 			return true;
 		}
+		if (!XProcTaskProvider.usesSetting(task)) {
+			const edit = 'Edit Task';
+			vscode.window.showErrorMessage(`${commandName}: there's no XML Calabash 3 jar at "${calabashPath}" - see "calabashPath" in the task '${task.label}'.`, edit)
+				.then((choice) => choice === edit ? show(task.label) : undefined);
+			return false;
+		}
+		const setting = `${XProcTaskProvider.section}.${XProcTaskProvider.setting}`;
 		const [open, download] = ['Open Setting', 'Get XML Calabash'];
 		vscode.window.showErrorMessage(calabashPath ? `${commandName}: there's no XML Calabash 3 jar at "${calabashPath}" - see the "${setting}" setting.` :
 			`${commandName}: set the "${setting}" setting to the folder XML Calabash 3 is installed in first.`, open, download).then((choice) => {
@@ -230,8 +238,9 @@ export class XProcRun {
 	}
 
 	// the label of the pipeline's task in the workspace folder's tasks.json, saved there if there's none - undefined if the
-	// user stopped, or there's a problem, which is shown
-	public static async taskFor(document: vscode.TextDocument, commandName: string, pickInput: PickInput = XProcRun.pickInputFile): Promise<{ label: string; created: boolean } | undefined> {
+	// user stopped, or there's a problem, which is shown. canRun: checks the task found - or before any files are asked for,
+	// a new one, which uses the setting's XML Calabash
+	public static async taskFor(document: vscode.TextDocument, commandName: string, canRun: (definition: vscode.TaskDefinition) => boolean = () => true, pickInput: PickInput = XProcRun.pickInputFile): Promise<{ label: string; created: boolean } | undefined> {
 		const folder = vscode.workspace.workspaceFolders![0].uri;
 		const tasksUri = vscode.Uri.joinPath(folder, '.vscode', 'tasks.json');
 		const fsPath = document.uri.fsPath;
@@ -246,7 +255,10 @@ export class XProcRun {
 				if (label && matches.length > 1) {
 					XProcRun.pickedTasks.set(fsPath, [label, ...recent.filter((other) => other !== label)]);
 				}
-				return label ? { label, created: false } : undefined;
+				return label && canRun(matches.find((task) => task.label === label)!) ? { label, created: false } : undefined;
+			}
+			if (!canRun({ type: XProcTaskProvider.type })) {
+				return undefined;
 			}
 			const pipeline = await XProcRun.choosePipeline(document, commandName);
 			if (!pipeline) {

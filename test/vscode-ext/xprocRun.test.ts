@@ -154,6 +154,72 @@ suite('XProc: running pipelines', () => {
 		messages.forEach((message) => assert.include(message, 'open the folder your pipeline is in first'));
 	});
 
+	suite('Quick Run checks the XML Calabash its task uses', () => {
+		// in a workspace folder, so skipped without one
+		const run = async (name: string, calabashPath?: string) => {
+			const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+			const tasksFile = path.join(root, '.vscode', 'tasks.json');
+			const before = fs.existsSync(tasksFile) ? fs.readFileSync(tasksFile, 'utf8') : undefined;
+			const pipelineFile = path.join(dir, `${name}.xpl`);
+			fs.writeFileSync(pipelineFile, `<p:declare-step ${xmlns}><p:input port="source"/><p:identity/></p:declare-step>`);
+			fs.mkdirSync(path.dirname(tasksFile), { recursive: true });
+			fs.writeFileSync(tasksFile, JSON.stringify({ version: '2.0.0', tasks: name === 'new' ? [] : [{ type: 'xproc', label: name, pipelineFile, ...(calabashPath ? { calabashPath } : {}) }] }));
+			const checked: string[] = [];
+			const { showErrorMessage } = vscode.window;
+			const { executeTask } = vscode.tasks;
+			(vscode.window as { showErrorMessage: unknown }).showErrorMessage = async (message: string) => { checked.push(message); };
+			(vscode.tasks as { executeTask: unknown }).executeTask = async (t: vscode.Task) => { checked.push(`run ${t.name}`); };
+			try {
+				await vscode.window.showTextDocument(vscode.Uri.file(pipelineFile));
+				await vscode.commands.executeCommand(XProcRun.runCommand);
+				return checked;
+			} finally {
+				(vscode.window as { showErrorMessage: unknown }).showErrorMessage = showErrorMessage;
+				(vscode.tasks as { executeTask: unknown }).executeTask = executeTask;
+				await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+				before === undefined ? fs.rmSync(tasksFile) : fs.writeFileSync(tasksFile, before);
+			}
+		};
+		const config = () => vscode.workspace.getConfiguration('XSLT.tasks');
+		let setting: string | undefined;
+		const good = path.join(dir, 'good');
+		suiteSetup(async function () {
+			if (!vscode.workspace.workspaceFolders) {
+				this.skip();
+			}
+			await vscode.extensions.getExtension('deltaxml.xslt-xpath')?.activate();
+			fs.mkdirSync(good);
+			fs.writeFileSync(path.join(good, 'xmlcalabash-app-3.1.4.jar'), '');
+			setting = config().inspect<string>('xmlCalabashPath')?.globalValue;
+		});
+		suiteTeardown(async () => {
+			if (vscode.workspace.workspaceFolders) {
+				await config().update('xmlCalabashPath', setting, vscode.ConfigurationTarget.Global);
+			}
+		});
+
+		test('the task\'s own path, whatever the setting is', async () => {
+			await config().update('xmlCalabashPath', undefined, vscode.ConfigurationTarget.Global);
+			assert.deepEqual(await run('own', good), ['run own']);
+			await config().update('xmlCalabashPath', good, vscode.ConfigurationTarget.Global);
+			const wrong = await run('wrong', path.join(dir, 'none'));
+			assert.lengthOf(wrong, 1);
+			assert.include(wrong[0], 'see "calabashPath" in the task \'wrong\'');
+		});
+
+		test('the setting, for a task with no path or the setting\'s variable - and before a new task\'s files are asked for', async () => {
+			await config().update('xmlCalabashPath', good, vscode.ConfigurationTarget.Global);
+			assert.deepEqual(await run('none'), ['run none']);
+			assert.deepEqual(await run('variable', XProcTaskProvider.settingVariable), ['run variable']);
+			await config().update('xmlCalabashPath', undefined, vscode.ConfigurationTarget.Global);
+			for (const name of ['none', 'new']) {
+				const messages = await run(name);
+				assert.lengthOf(messages, 1);
+				assert.include(messages[0], 'set the "XSLT.tasks.xmlCalabashPath" setting');
+			}
+		});
+	});
+
 	test('the problem matcher: an error\'s file, line, column, code and message', () => {
 		const matchers = vscode.extensions.getExtension('deltaxml.xslt-xpath')!.packageJSON.contributes.problemMatchers as { name: string; pattern: { regexp: string }[] }[];
 		const regexp = new RegExp(matchers.find(({ name }) => name === 'xml-calabash')!.pattern[0].regexp);

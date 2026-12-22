@@ -82,6 +82,20 @@ export class XProcTaskProvider implements vscode.TaskProvider {
 		return unquotedPath(vscode.workspace.getConfiguration(XProcTaskProvider.section).get<string>(XProcTaskProvider.setting)) || undefined;
 	}
 
+	// a task uses the setting's path, unless it has its own
+	public static usesSetting(task: vscode.TaskDefinition): boolean {
+		return typeof task.calabashPath !== 'string' || task.calabashPath === '' || task.calabashPath === XProcTaskProvider.settingVariable;
+	}
+
+	// the path a task uses - with its variables, if it has any that aren't known until the task runs
+	public static calabashPath(task: vscode.TaskDefinition, workspaceFolder: string | undefined): string | undefined {
+		if (XProcTaskProvider.usesSetting(task)) {
+			return XProcTaskProvider.settingPath();
+		}
+		const stored = unquotedPath(task.calabashPath as string);
+		return XProcTaskProvider.fsPath(stored, workspaceFolder) ?? stored;
+	}
+
 	// XML Calabash's application jar: the path's own, or the one in its folder - the latest, if there are more
 	public static jar(calabashPath: string | undefined): string | undefined {
 		if (!calabashPath) {
@@ -99,8 +113,7 @@ export class XProcTaskProvider implements vscode.TaskProvider {
 	// ---------------------------------------------------------------- the command line
 
 	public static javaArguments(task: XProcTask, workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): string[] {
-		const stored = unquotedPath(task.calabashPath);
-		const calabashPath = !stored || stored === XProcTaskProvider.settingVariable ? XProcTaskProvider.settingPath() : XProcTaskProvider.fsPath(stored, workspaceFolder) ?? stored;
+		const calabashPath = XProcTaskProvider.calabashPath(task, workspaceFolder);
 		const jar = XProcTaskProvider.jar(calabashPath) ?? calabashPath ?? 'xmlcalabash-app.jar';
 		// the jars in its extra folder, for steps that need other libraries, come first, as its own script has them before
 		// those in lib - which its jar's manifest adds
