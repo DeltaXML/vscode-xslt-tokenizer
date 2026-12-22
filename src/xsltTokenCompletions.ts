@@ -4,6 +4,9 @@
  *  Contributors:
  *  DeltaXML Ltd. - xsltTokenDiagnostics
  */
+import { XProcCompletions } from './xprocCompletions';
+import { xprocFunctionData } from './xprocFunctionDetails';
+import { XProcScope } from './xprocScope';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -199,8 +202,9 @@ export class XsltTokenCompletions {
 			importedInstructionData = importedInstructionData.filter((instruction) => !usableInXPath.includes(instruction.type) || !instruction.href ||
 				![...xspecExternal].some((module) => XSpecSourceMap.samePath(module, instruction.href!)));
 		}
-		XsltTokenCompletions.xspecVariables = docType === DocumentTypes.XSPEC && document.uri.scheme === 'file' ?
-			() => XSpecLike.variablesInScope(document.getText(), document.fileName, document.offsetAt(position)) : undefined;
+		XsltTokenCompletions.scopedVariables = docType === DocumentTypes.XSPEC && document.uri.scheme === 'file' ?
+			() => XSpecLike.variablesInScope(document.getText(), document.fileName, document.offsetAt(position)) :
+			docType === DocumentTypes.XPROC ? () => XProcScope.variablesAt(document.getText(), document.offsetAt(position)) : undefined;
 		let resultCompletions: vscode.CompletionItem[] | undefined;
 		let inScopeVariablesList: VariableData[] = [];
 		let xpathVariableCurrentlyBeingDefined = false;
@@ -414,7 +418,7 @@ export class XsltTokenCompletions {
 								if (!XsltTokenCompletions.isKindType(resultCompletions)) {
 									resultCompletions = resultCompletions.concat(XsltTokenCompletions.getVariableCompletions(position, null, elementStack, xpathStack, token, globalInstructionData, importedInstructionData, xpathVariableCurrentlyBeingDefined, inScopeXPathVariablesList, inScopeVariablesList));
 								}
-							} else if (XsltTokenCompletions.isInEmptyBraces(document, position) && XsltTokenCompletions.isExpandText(document, position)) {
+							} else if (XsltTokenCompletions.isInEmptyBraces(document, position) && (docType === DocumentTypes.XPROC ? XProcCompletions.isExpandText(document, position) : XsltTokenCompletions.isExpandText(document, position))) {
 								// the lexer has no tokens for an empty text value template, e.g. <p>{|}</p>
 								resultCompletions = XsltTokenCompletions.getAllCompletions(docType, position, elementNameTests, attNameTests, globalInstructionData, importedInstructionData)
 									.concat(XsltTokenCompletions.getVariableCompletions(position, null, elementStack, xpathStack, token, globalInstructionData, importedInstructionData, xpathVariableCurrentlyBeingDefined, inScopeXPathVariablesList, inScopeVariablesList));
@@ -767,6 +771,8 @@ export class XsltTokenCompletions {
 											});
 											resultCompletions = XsltTokenCompletions.getSimpleInsertCompletions(varCompletionStrings, vscode.CompletionItemKind.Variable);
 										} else if (
+											// XProc: by the element, and for a step, the type of its option
+											(docType === DocumentTypes.XPROC && XProcCompletions.isXPathValue(document, position)) ||
 											(languageConfig.expressionAtts && languageConfig.expressionAtts.indexOf(attName) !== -1 && !(attName === 'use' && (tagElementName === 'xsl:context-item' || tagElementName === 'xsl:global-context-item'))) ||
 											// an attribute value template: the cursor is at its closing '}', after an expression
 											(fullVariableName.startsWith('}') && prevToken && prevToken?.tokenType < XsltTokenDiagnostics.xsltStartTokenNumber) ||
@@ -1255,6 +1261,8 @@ export class XsltTokenCompletions {
 		} else if (docType === DocumentTypes.XPath) {
 			// XPath documents use XPath 4.0 - but the query file may be set to XPath 3.1 (see XPathVersion)
 			return XsltTokenCompletions.xpath31 ? XPathFunctionDetails.xpathData : XPathFunctionDetails.xpathDataPlus40;
+		} else if (docType === DocumentTypes.XPROC) {
+			return XPathFunctionDetails.xpathData.concat(xprocFunctionData);
 		} else {
 			return XPathFunctionDetails.xpathData;
 		}
@@ -2979,14 +2987,14 @@ export class XsltTokenCompletions {
 		// startIndex = 2 - so we miss out globals
 		XsltTokenCompletions.pushStackVariableNames(2, elementStack, completionStrings);
 		// XSpec: the variables of the enclosing scenarios, and those x:like brings in - with the type of each declared
-		const xspecVariables = XsltTokenCompletions.xspecVariables?.() ?? [];
-		xspecVariables.forEach((variable) => {
+		const scopedVariables = XsltTokenCompletions.scopedVariables?.() ?? [];
+		scopedVariables.forEach((variable) => {
 			if (completionStrings.indexOf(variable.name) < 0) {
 				completionStrings.push(variable.name);
 			}
 		});
 		const items = XsltTokenCompletions.createVariableCompletions(pos, '$', completionStrings, token, vscode.CompletionItemKind.Variable);
-		xspecVariables.filter((variable) => variable.as).forEach((variable) => {
+		scopedVariables.filter((variable) => variable.as).forEach((variable) => {
 			const item = items.find((i) => i.label === '$' + variable.name);
 			if (item) {
 				item.detail = variable.as;
@@ -2995,7 +3003,8 @@ export class XsltTokenCompletions {
 		return items;
 	}
 
-	private static xspecVariables: (() => { name: string, as?: string }[]) | undefined;
+	// the variables in scope at the position, for XSpec and XProc, which scope them in their own way
+	private static scopedVariables: (() => { name: string, as?: string }[]) | undefined;
 
 	private static getTokenSpecialCompletions(token: BaseToken, type: GlobalInstructionType, globalInstructionData: GlobalInstructionData[], importedInstructionData: GlobalInstructionData[]): vscode.CompletionItem[] {
 		let completionStrings: string[] = [];

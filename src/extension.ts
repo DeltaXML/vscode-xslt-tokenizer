@@ -42,6 +42,9 @@ import { XMLDocumentFormattingProvider } from './xmlDocumentFormattingProvider';
 import { SaxonTaskProvider, QuickRunTaskType } from './saxonTaskProvider';
 import { SaxonJsTaskProvider } from './saxonJsTaskProvider';
 import { SaxonCTaskProvider } from './saxonCTaskProvider';
+import { XProcCompletions } from './xprocCompletions';
+import { XProcHover } from './xprocHover';
+import { XProcProblems } from './xprocProblems';
 import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
 import { SelectionType, XsltSymbolProvider } from './xsltSymbolProvider';
 import { XslLexer, LanguageConfiguration, DocumentTypes, GlobalInstructionData, GlobalInstructionType } from './xslLexer';
@@ -561,6 +564,19 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'sch' }, {
 		provideHover: (document, position, token) => SchHover.hover(document, position) ?? schHoverProvider.provideHover(document, position, token)
 	}));
+	// XProc: a pipeline's steps, ports and options (see XProcCompletions, XProcHover and XProcProblems), and XPath as in a
+	// stylesheet - only for a pipeline's elements and attribute values when '<' or a quote is typed
+	const xprocDefinitionProvider = new XsltDefinitionProvider(XProcConfiguration.configuration);
+	const xprocHoverProvider = new XSLTHoverProvider(undefined, XProcConfiguration.configuration);
+	context.subscriptions.push(vscode.languages.registerCompletionItemProvider({ language: 'xproc' }, {
+		provideCompletionItems: (document, position, token, completionContext) => XProcCompletions.completions(document, position) ??
+			(completionContext.triggerKind === vscode.CompletionTriggerKind.TriggerCharacter ? undefined : xprocDefinitionProvider.provideCompletionItems(document, position, token, completionContext))
+	}, '<', '"', '\''));
+	context.subscriptions.push(vscode.languages.registerHoverProvider({ language: 'xproc' }, {
+		provideHover: (document, position, token) => XProcHover.hover(document, position) ?? xprocHoverProvider.provideHover(document, position, token)
+	}));
+	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('xproc', { provideCodeActions: (document, _range, actionContext) => XProcProblems.codeActions(document, actionContext.diagnostics) },
+		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
 	// '"', "'" and '<' for the parameters of a named template, in an xsl:call-template
 	context.subscriptions.push(vscode.languages.registerSignatureHelpProvider({ language: 'xslt' }, new XSLTSignatureHelpProvider(XSLTConfiguration.configuration, xsltDefintiionProvider), '(', ',', '"', '\'', '<'));
 	context.subscriptions.push(vscode.languages.registerSignatureHelpProvider({ language: 'xpath' }, new XSLTSignatureHelpProvider(XPathConfiguration.configuration), '(', ','));

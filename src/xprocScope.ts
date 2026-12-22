@@ -12,6 +12,7 @@
 import { GlobalInstructionData, GlobalInstructionType } from './xslLexer';
 import { ModulePrefixes } from './modulePrefixes';
 import { XProcLexing } from './xprocLexing';
+import { XProcSignatures } from './xprocSignatures';
 import { parseXml, XmlElement } from './xspecXml';
 
 export class XProcScope {
@@ -60,6 +61,27 @@ export class XProcScope {
 		const libraryOptions = root && isLibrary ? XProcLexing.childrenNamed(root, 'option') : [];
 		const stepOptions = XProcLexing.steps(root).flatMap((step) => XProcLexing.childrenNamed(step, 'option')).filter((option) => XProcScope.isTrue(option.attributes.get('static')));
 		return new Set([...libraryOptions, ...stepOptions].map((option) => option.attributes.get('name')?.trim() ?? ''));
+	}
+
+	// the options and variables in scope at a position: those before it, in the elements it's in - but of those outside the
+	// innermost p:declare-step, only the static options. Those imported aren't included
+	public static variablesAt(text: string, offset: number): { name: string, as?: string }[] {
+		// the element whose start tag the position is in isn't in scope for itself
+		const tagStart = text.lastIndexOf('<', offset - 1);
+		const inTag = tagStart > -1 && !/^<(?:[!?/]|(?:[^"'>]|"[^"]*"|'[^']*')*>)/.test(text.substring(tagStart, offset));
+		const variables = new Map<string, string | undefined>();
+		let onlyStatic = false;
+		for (let node = XProcSignatures.openNode(text.substring(0, inTag ? tagStart : offset)); node; node = node.parent) {
+			const isLibrary = node.localName === 'library';
+			[...node.element.children].reverse().filter((child) => ['option', 'variable'].some((name) => XProcLexing.childrenNamed(node!.element, name).includes(child))).forEach((child) => {
+				const name = child.attributes.get('name')?.trim();
+				if (name && !variables.has(name) && (!onlyStatic || isLibrary || XProcScope.isTrue(child.attributes.get('static')))) {
+					variables.set(name, child.attributes.get('as')?.trim());
+				}
+			});
+			onlyStatic = onlyStatic || node.localName === 'declare-step';
+		}
+		return [...variables].map(([name, as]) => ({ name, as }));
 	}
 
 	// the ranges of the options that aren't unused when nothing in the file uses them: a library's public options, for the

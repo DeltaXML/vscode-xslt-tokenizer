@@ -11,6 +11,7 @@
 // XProc 3: which elements of a pipeline are XProc's, and how each attribute is read - as XPath, a sequence type, an
 // attribute value template or just a value. From the XProc 3.1 specification, its schema (xproc31.rng) and step library
 // (steps.xpl) - and, where it's implementation-defined, as XML Calabash 3 does. No dependency on vscode, as for the lexer
+import { xprocSteps } from './xprocSteps';
 import { parseXml, XmlElement } from './xspecXml';
 
 // an element in the lexer's stack
@@ -61,32 +62,10 @@ export class XProcLexing {
 		'document': { xpath: ['document-properties', 'parameters'], avt: ['href'] }
 	};
 
-	// a step's attribute for an option whose type is a map or an array is XPath, not an attribute value template - these are
-	// those of the standard steps, with XML Calabash's additions, then its own steps
-	private static readonly mapOptions: { [step: string]: string[] } = {
-		'archive': ['parameters'], 'archive-manifest': ['override-content-types', 'parameters'], 'cast-content-type': ['parameters'],
-		'compare': ['parameters'], 'compress': ['parameters', 'serialization'], 'css-formatter': ['parameters'],
-		'dfdl-parse': ['parameters', 'variables'], 'dfdl-unparse': ['parameters', 'variables'], 'directory-list': ['override-content-types'],
-		'encode': ['serialization'], 'file-info': ['override-content-types'], 'hash': ['parameters'],
-		'http-request': ['auth', 'headers', 'parameters', 'serialization'], 'ixml': ['parameters'], 'invisible-xml': ['parameters'],
-		'load': ['document-properties', 'parameters'], 'markdown-to-html': ['parameters'], 'os-exec': ['serialization'], 'pack': ['attributes'],
-		'send-mail': ['auth', 'parameters', 'serialization'], 'set-attributes': ['attributes'], 'set-properties': ['properties'],
-		'store': ['serialization'], 'unarchive': ['override-content-types', 'parameters'], 'uncompress': ['parameters'], 'uuid': ['parameters'],
-		'validate-with-dtd': ['serialization'], 'validate-with-json-schema': ['parameters'], 'validate-with-nvdl': ['parameters'],
-		'validate-with-relax-ng': ['parameters'], 'validate-with-schematron': ['parameters'], 'validate-with-xml-schema': ['parameters'],
-		'wrap': ['attributes'], 'wrap-sequence': ['attributes'], 'www-form-urlencode': ['parameters'], 'xquery': ['parameters'],
-		'xsl-formatter': ['parameters'], 'xslt': ['parameters', 'static-parameters', 'template-parameters', 'template-tunnel-parameters']
-	};
-	private static readonly calabashMapOptions: { [step: string]: string[] } = {
-		'asciidoctor': ['attributes', 'parameters'], 'basex': ['parameters'], 'ditaa': ['parameters'], 'epubcheck': ['parameters'],
-		'elemental': ['parameters', 'query-parameters', 'query-properties'], 'exist-db': ['parameters', 'query-parameters', 'query-properties'],
-		'expand-templates': ['variables'], 'find': ['override-content-types'], 'javascript': ['options', 'parameters', 'variables'],
-		'jsonpath': ['parameters'], 'markup-blitz': ['parameters'], 'mathml-to-svg': ['parameters'], 'metadata-extractor': ['properties'],
-		'pebble': ['context'], 'plantuml': ['parameters'], 'polyglot': ['options', 'parameters', 'variables'],
-		'python': ['options', 'parameters', 'variables'], 'selenium': ['capabilities'], 'tesseract': ['variables'],
-		'trang': ['namespaces', 'result-parameters', 'source-parameters'], 'trang-files': ['namespaces', 'result-parameters', 'source-parameters'],
-		'unique-id': ['parameters'], 'xpath': ['parameters']
-	};
+	// a step's attribute for an option whose type is a map or an array is XPath, not an attribute value template: those of the
+	// standard steps, then XML Calabash's extension steps, by local name
+	private static readonly mapOptions = XProcLexing.mapOptionsOf(true);
+	private static readonly calabashMapOptions = XProcLexing.mapOptionsOf(false);
 	private static readonly calabashNamespaces = ['http://xmlcalabash.com/ns/extensions', 'http://exproc.org/proposed/steps', 'http://exproc.org/ns/steps'];
 
 	// XProc's XPath functions, with their numbers of arguments
@@ -115,6 +94,11 @@ export class XProcLexing {
 				this.declaredSteps.set(type, new Set(XProcLexing.childrenNamed(step, 'option').filter(isMap).map((option) => option.attributes.get('name')?.trim() ?? '')));
 			}
 		});
+	}
+
+	private static mapOptionsOf(isStandard: boolean): { [step: string]: string[] } {
+		return Object.fromEntries(xprocSteps.filter((step) => step.type.startsWith('p:') === isStandard).map((step) =>
+			[XProcLexing.localName(step.type), step.options.filter((option) => /^(?:map|array)\(/.test(option.as ?? '')).map((option) => option.name)]));
 	}
 
 	public static isVersion1Root(root: XmlElement | undefined): boolean {

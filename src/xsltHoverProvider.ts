@@ -1,3 +1,4 @@
+import { xprocFunctionData } from './xprocFunctionDetails';
 import * as path from "path";
 import * as fs from "fs";
 import { CancellationToken, Hover, HoverProvider, MarkdownString, Position, ProviderResult, TextDocument, Uri, workspace } from "vscode";
@@ -41,6 +42,9 @@ export class XSLTHoverProvider implements HoverProvider {
 		if (this.languageConfiguration?.docType === DocumentTypes.XPath) {
 			// 4.0 - but the query file may be set to XPath 3.1 (see XPathVersion)
 			return XPathVersion.isXPath40(document) ? XPathFunctionDetails.xpathDataPlus40 : XPathFunctionDetails.xpathData;
+		}
+		if (this.languageConfiguration?.docType === DocumentTypes.XPROC) {
+			return XPathFunctionDetails.xpathData.concat(xprocFunctionData);
 		}
 		return this.languageConfiguration?.isVersion4 ? XPathFunctionDetails.dataPlusIxslPlus40 : XPathFunctionDetails.dataPlusIxsl;
 	}

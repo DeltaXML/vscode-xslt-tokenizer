@@ -2749,6 +2749,7 @@
 		"test-redhat": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.redhat.js --extensionDevelopmentPath=.",
 		"xspec-lint": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.xspec.js --extensionDevelopmentPath=.",
 		"xproc-lint": "tsc -p ./ && node scripts/run-vscode-tests.js --config .vscode-test.xproc.js --extensionDevelopmentPath=.",
+		"generate-xproc-steps": "node scripts/generate-xproc-steps.js",
 		"generate-xpath40-functions": "xslt3 -xsl:resources/xslt/saxon-functions-to-typescript.xsl -s:resources/data/saxon-functions.xml -o:src/xpath40FunctionDetails.ts",
 		"update-saxon-functions": "curl -sfL https://www.saxonica.com/documentation13/doc/functions.xml -o resources/data/saxon-functions.xml && npm run generate-xpath40-functions"
 	},

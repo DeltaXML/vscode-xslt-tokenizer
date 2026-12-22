@@ -89,6 +89,12 @@ describe('XPathLexer', () => {
             expect(labels('attribute(a)')).to.deep.equal(['attribute:nodeType', '(:operator', 'a:nodeNameTest', '):operator']);
         });
 
+        it('should take a keyword after a wildcard lookup as an operator', () => {
+            expect(labels('$a?* and 1')).to.deep.equal(['$a:variable', '?:operator', '*:mapNameLookup', 'and:operator', '1:number']);
+            expect(labels('every $i in .?* satisfies $i').slice(3)).to.deep.equal(['.:nodeType', '?:operator', '*:mapNameLookup', 'satisfies:complexExpression', '$i:variable']);
+            expect(labels('.?*?and')).to.deep.equal(['.:nodeType', '?:operator', '*:mapNameLookup', '?:operator', 'and:mapNameLookup']);
+        });
+
         it('should take an occurrence indicator after whitespace in a type declaration as part of the type', () => {
             expect(labels('xs:integer *', true)).to.deep.equal(['xs:integer:simpleType', '*:simpleType']);
             expect(labels('xs:string ?', true)).to.deep.equal(['xs:string:simpleType', '?:simpleType']);

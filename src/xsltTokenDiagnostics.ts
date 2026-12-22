@@ -5,6 +5,7 @@
  *  DeltaXML Ltd. - xsltTokenDiagnostics
  */
 import { XProcLexing } from './xprocLexing';
+import { XProcProblems } from './xprocProblems';
 import { XProcScope } from './xprocScope';
 import * as vscode from 'vscode';
 import * as path from 'path';
@@ -1025,6 +1026,11 @@ export class XsltTokenDiagnostics {
 			let step = elementStack.length - 1;
 			while (step > 0 && elementStack[step].symbolName !== 'p:declare-step') {
 				step--;
+			}
+			// one in inline content is part of a document, whose value templates are the outer pipeline's
+			const isInline = elementStack.slice(0, Math.max(step, 0)).some((element) => ['p:with-input', 'p:input', 'p:output', 'p:variable', 'p:with-option', 'p:run-input', 'p:run-option'].includes(element.symbolName));
+			if (isInline) {
+				step = 0;
 			}
 			return step < 1 ? elementStack : elementStack.map((element, i) => i > step ? element : { ...element, currentVariable: undefined, variables: element.variables.filter((v) => xprocStatics.has(v.name)) });
 		};
@@ -3905,6 +3911,8 @@ export class XsltTokenDiagnostics {
 			// a step type is recorded as the function XML Calabash makes for it (see XProcScope.stepFunctions)
 			allDiagnostics.forEach((d) => d.message = d.message.replace(/^XSLT: Duplicate function name and arity: '(.*)#\d+'$/, "XProc: XS0036: the step type '$1' is declared more than once"));
 			allDiagnostics = allDiagnostics.filter((d, i) => !d.message.startsWith('XProc: XS0036') || allDiagnostics.findIndex((e) => e.message === d.message && e.range.isEqual(d.range)) === i);
+			// how steps are used, compared with their declarations: options and input ports - and other elements' attributes
+			allDiagnostics.push(...XProcProblems.problems(document));
 		}
 		if ((docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) && StaticHrefs.hasUnresolved(documentText)) {
 			XsltTokenDiagnostics.allowForUnresolvedImports(allDiagnostics);

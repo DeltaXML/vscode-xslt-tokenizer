@@ -1618,6 +1618,9 @@ export class XPathLexer {
                     default: // current token is an lName but previous token was not
                         if (prevToken.tokenType === TokenLevelState.operator && prevToken.value === '?') {
                             currentToken.tokenType = TokenLevelState.mapNameLookup;
+                        } else if (prevToken.tokenType === TokenLevelState.mapNameLookup) {
+                            // after a wildcard lookup, e.g. every $a in $b?* satisfies ...
+                            Data.setAsOperatorIfKeyword(currentToken);
                         } else if (XPathLexer.isTokenTypeUnset(prevToken)
                             && Data.keywords.indexOf(currentValue) > -1) {
                             currentToken.tokenType = TokenLevelState.operator;
