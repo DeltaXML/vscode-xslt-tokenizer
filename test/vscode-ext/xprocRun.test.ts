@@ -9,6 +9,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { assert } from 'chai';
 import * as vscode from 'vscode';
+import { FileSelection } from '../../src/fileSelection';
 import { SaxonTaskProvider } from '../../src/saxonTaskProvider';
 import { XProcRun } from '../../src/xprocRun';
 import { XProcTask, XProcTaskProvider } from '../../src/xprocTaskProvider';
@@ -169,6 +170,9 @@ suite('XProc: running pipelines', () => {
 			const { executeTask } = vscode.tasks;
 			(vscode.window as { showErrorMessage: unknown }).showErrorMessage = async (message: string) => { checked.push(message); };
 			(vscode.tasks as { executeTask: unknown }).executeTask = async (t: vscode.Task) => { checked.push(`run ${t.name}`); };
+			// no file should be asked for - if one is, the test fails, rather than waiting for an answer
+			const { pickFile } = FileSelection.instance;
+			FileSelection.instance.pickFile = async ({ label }) => { checked.push(`asked: ${label}`); return undefined; };
 			try {
 				await vscode.window.showTextDocument(vscode.Uri.file(pipelineFile));
 				await vscode.commands.executeCommand(XProcRun.runCommand);
@@ -176,6 +180,7 @@ suite('XProc: running pipelines', () => {
 			} finally {
 				(vscode.window as { showErrorMessage: unknown }).showErrorMessage = showErrorMessage;
 				(vscode.tasks as { executeTask: unknown }).executeTask = executeTask;
+				FileSelection.instance.pickFile = pickFile;
 				await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 				before === undefined ? fs.rmSync(tasksFile) : fs.writeFileSync(tasksFile, before);
 			}

@@ -245,10 +245,12 @@ export class SaxonTaskProvider implements vscode.TaskProvider {
         return !rel.startsWith('..') && !path.isAbsolute(rel) ? '${workspaceFolder}/' + rel.split(path.sep).join('/') : fsPath;
     }
 
-    // the text of tasks.json, with any unsaved changes - for a new one if there isn't one
+    // the text of tasks.json, with any unsaved changes - for a new one if there isn't one. It's read from the file, as VS
+    // Code's copy may not have caught up yet with a change to it: a task just added would be missed, and lost when another's saved
     public static async readTasks(tasksUri: vscode.Uri): Promise<string> {
         try {
-            return (await vscode.workspace.openTextDocument(tasksUri)).getText();
+            const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === tasksUri.toString());
+            return open?.isDirty ? open.getText() : Buffer.from(await vscode.workspace.fs.readFile(tasksUri)).toString('utf8');
         } catch {
             return JSON.stringify({ version: '2.0.0', tasks: [] }, null, '\t');
         }
