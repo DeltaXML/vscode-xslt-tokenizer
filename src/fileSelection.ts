@@ -17,7 +17,7 @@ export class FileSelection {
   private static readonly NO_FILE = "$(circle-slash) None";
   // returned by pickFile when the 'None' item is picked, and persisted as the context file to record that choice
   public static readonly NO_FILE_PICKED = '<none>';
-  private static readonly XML_SOURCE_LABEL = "Select XML Source File";
+  public static readonly XML_SOURCE_LABEL = "Select XML Source File";
   public static readonly XSLT_LABEL = "Select XSLT File";
   private static readonly XSLT_CONTEXT_LABEL = "Select XSLT context file";
   public static readonly XSLT_CONTEXT_PREVIOIUS_LABEL = "recent XML files";

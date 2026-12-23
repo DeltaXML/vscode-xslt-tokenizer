@@ -43,6 +43,7 @@ export class XProcRun {
 	private static readonly inputExtensions = ['xml', 'xhtml', 'html', 'svg', 'xsl', 'xslt', 'xsd', 'sch', 'xspec', 'docbook', 'dita', 'ditamap', 'json', 'csv', 'txt'];
 	// the labels of the tasks picked for a pipeline with several, the last picked first
 	private static readonly pickedTasks = new Map<string, string[]>();
+	public static readonly taskPicked = new vscode.EventEmitter<void>();
 
 	// showTask: shows the first matching task of the workspace folder in tasks.json
 	public static register(context: vscode.ExtensionContext, showTask: (folder: vscode.WorkspaceFolder, matches: (definition: vscode.TaskDefinition) => boolean) => void, hideTipKey: string) {
@@ -129,9 +130,17 @@ export class XProcRun {
 	// the steps of a file that can be run: its outermost p:declare-step, or those of a p:library
 	public static pipelines(text: string): PipelineSignature[] {
 		const nodes = XProcSignatures.nodes(parseXml(text));
+		return XProcRun.steps(nodes).map((step) => XProcRun.signature(step, nodes.filter((node) => node.parent === step)));
+	}
+
+	public static steps(nodes: XProcNode[]): XProcNode[] {
 		const root = nodes[0];
-		const steps = XProcConnections.is(root, 'library') ? nodes.filter((node) => node.parent === root && XProcConnections.is(node, 'declare-step')) : XProcConnections.is(root, 'declare-step') ? [root] : [];
-		return steps.map((step) => XProcRun.signature(step, nodes.filter((node) => node.parent === step)));
+		return XProcConnections.is(root, 'library') ? nodes.filter((node) => node.parent === root && XProcConnections.is(node, 'declare-step')) : XProcConnections.is(root, 'declare-step') ? [root] : [];
+	}
+
+	// the labels of the tasks picked for a pipeline with several, the last picked first
+	public static lastPicked(pipelineFsPath: string): string[] {
+		return XProcRun.pickedTasks.get(pipelineFsPath) ?? [];
 	}
 
 	private static signature(step: XProcNode, children: XProcNode[]): PipelineSignature {
@@ -254,6 +263,7 @@ export class XProcRun {
 					{ placeHolder: `${matches.length} tasks run ${path.basename(fsPath)} - pick one` });
 				if (label && matches.length > 1) {
 					XProcRun.pickedTasks.set(fsPath, [label, ...recent.filter((other) => other !== label)]);
+					XProcRun.taskPicked.fire();
 				}
 				return label && canRun(matches.find((task) => task.label === label)!) ? { label, created: false } : undefined;
 			}

@@ -46,6 +46,7 @@ import { XProcCompletions } from './xprocCompletions';
 import { XProcHover } from './xprocHover';
 import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
+import { XProcPortFiles } from './xprocPortFiles';
 import { XProcRun } from './xprocRun';
 import { XProcTaskProvider } from './xprocTaskProvider';
 import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
@@ -388,8 +389,9 @@ export function activate(context: vscode.ExtensionContext) {
 	// the task definition a started or ended task carries still has its '${...}' variables unresolved, so a path
 	// property (e.g. 'resultPath' or 'xsltFile') is resolved here - file-picker commands (directly, or via a tasks.json
 	// input) resolve to the file the user picked for this run. Returns undefined for anything that can't be resolved
-	const resolveTaskPath = async (task: vscode.Task, propName: string): Promise<string | undefined> => {
-		const resultPath = task.definition.type === XProcTaskProvider.type && propName === 'resultPath' ? XProcTaskProvider.resultPath(task.definition) : task.definition[propName];
+	const resolveTaskPath = (task: vscode.Task, propName: string) =>
+		resolveTaskValue(task, task.definition.type === XProcTaskProvider.type && propName === 'resultPath' ? XProcTaskProvider.resultPath(task.definition) : task.definition[propName]);
+	const resolveTaskValue = async (task: vscode.Task, resultPath: unknown): Promise<string | undefined> => {
 		if (typeof resultPath !== 'string' || resultPath === '') {
 			return undefined;
 		}
@@ -398,6 +400,7 @@ export function activate(context: vscode.ExtensionContext) {
 			'xslt-xpath.pickResultFile': FileSelection.RESULT_LABEL,
 			'xslt-xpath.pickStage2ResultFile': FileSelection.STAGE2_RESULT_LABEL,
 			'xslt-xpath.pickXsltFile': FileSelection.XSLT_LABEL,
+			'xslt-xpath.pickXmlSourceFile': FileSelection.XML_SOURCE_LABEL,
 		};
 		const inputs: { id?: string; command?: string; args?: { label?: string } }[] = resultPath.includes('${input:') ? (await SaxonJsTaskProvider.getTasksObject()).inputs ?? [] : [];
 		const pickedValueForCommand = (command: string | undefined, args?: { label?: string }) =>
@@ -510,6 +513,9 @@ export function activate(context: vscode.ExtensionContext) {
 			const failed = event.exitCode !== undefined && event.exitCode !== 0;
 			const message = failed ? `Task '${t.definition.label}' failed (exit code ${event.exitCode})` : `Completed task: '${t.definition.label}'`;
 			const resultFsPath = failed ? undefined : await resolveTaskPath(t, 'resultPath');
+			if (t.definition.type === XProcTaskProvider.type) {
+				await XProcPortFiles.ran(t.definition, (value) => resolveTaskValue(t, value));
+			}
 			fileSelector.pickedValues.clear();
 			await showTransformResult(message, failed, resultFsPath);
 		}
@@ -2126,6 +2132,7 @@ export function activate(context: vscode.ExtensionContext) {
 	}));
 
 	XProcRun.register(context, showTaskInTasksJson, hideTaskSavedTipKey);
+	XProcPortFiles.register(context, showTaskInTasksJson);
 
 	let workspaceRoot = vscode.workspace.rootPath;
 	if (!workspaceRoot) {

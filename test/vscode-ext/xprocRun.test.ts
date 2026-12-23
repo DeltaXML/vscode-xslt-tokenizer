@@ -11,6 +11,7 @@ import { assert } from 'chai';
 import * as vscode from 'vscode';
 import { FileSelection } from '../../src/fileSelection';
 import { SaxonTaskProvider } from '../../src/saxonTaskProvider';
+import { XProcPortFiles } from '../../src/xprocPortFiles';
 import { XProcRun } from '../../src/xprocRun';
 import { XProcTask, XProcTaskProvider } from '../../src/xprocTaskProvider';
 
@@ -155,6 +156,61 @@ suite('XProc: running pipelines', () => {
 		messages.forEach((message) => assert.include(message, 'open the folder your pipeline is in first'));
 	});
 
+	suite('the files of a pipeline\'s ports, shown above them', () => {
+		const pick = '${command:xslt-xpath.pickResultFile}';
+		const pipeline = `<p:declare-step ${xmlns}><p:input port="source"/><p:input port="more" sequence="true"/><p:output port="result" primary="true"/><p:output port="report"/>
+<p:declare-step type="ex:inner"><p:input port="source"/><p:identity/></p:declare-step><p:identity/></p:declare-step>`;
+		const titles = (tasks: XProcTask[], picked = {}, lastPicked: string[] = [], text = pipeline) => {
+			const ports = XProcPortFiles.ports(text, path.join(folder, 'p.xpl'), folder, tasks, picked, lastPicked);
+			// each is at the element of its port
+			ports.forEach(({ start, port, isInput }) => assert.isTrue(text.substring(start).startsWith(`<p:${isInput ? 'input' : 'output'} port="${port}"`)));
+			return ports.map((port) => `${port.port}: ${XProcPortFiles.title(port, folder)}`);
+		};
+
+		test('a file, several, a URI, and one elsewhere - not the terminal, a port of an inner step, or one the task doesn\'t have', () => {
+			assert.deepEqual(titles([task({ inputPorts: { source: '${workspaceFolder}/data/in.xml', more: ['a.xml', 'http://example.com/b.xml'] }, outputPorts: { result: '-' } })]), ['source: data/in.xml', 'more: 2 files']);
+			const elsewhere = path.resolve('/elsewhere/r.html');
+			assert.deepEqual(titles([task({ inputPorts: { source: 'http://example.com/b.xml', more: pathToFileURL(path.join(folder, 'my file.xml')).href }, outputPorts: { result: elsewhere, report: 'out/r.xml' } })]),
+				['source: http://example.com/b.xml', 'more: my file.xml', `result: ${elsewhere}`, 'report: out/r.xml']);
+			assert.deepEqual(titles([task({ inputPorts: { source: '${file}', more: '${env:HOME}/a.xml' } })]), []);
+		});
+
+		test('no task for the pipeline, or an XProc 1.0 pipeline', () => {
+			assert.deepEqual(titles([task({ pipelineFile: 'other.xpl', inputPorts: { source: 'a.xml' } })]), []);
+			assert.deepEqual(titles([task({ inputPorts: { source: 'a.xml' } })], {}, [], pipeline.replace('version="3.1"', 'version="1.0"')), []);
+		});
+
+		test('a file picked when the task runs: the last one picked for that task', () => {
+			const one = task({ outputPorts: { result: pick } });
+			assert.deepEqual(titles([one]), ['result: file picked when run']);
+			assert.deepEqual(titles([one], { t: { [pick]: path.join(folder, 'out.xml') } }), ['result: out.xml']);
+			assert.deepEqual(titles([one], { other: { [pick]: path.join(folder, 'out.xml') } }), ['result: file picked when run']);
+			assert.deepEqual(titles([task({ inputPorts: { more: ['a.xml', '${input:b}'] } })]), ['more: a.xml, and one picked when run']);
+		});
+
+		test('several tasks: the one picked last, with its name', () => {
+			const tasks = [task({ label: 'one', inputPorts: { source: '1.xml' } }), task({ label: 'two', inputPorts: { source: '2.xml' } })];
+			assert.deepEqual(titles(tasks), ['source: 1.xml - one']);
+			assert.deepEqual(titles(tasks, {}, ['deleted', 'two', 'one']), ['source: 2.xml - two']);
+		});
+
+		test('the steps of a library, each with the task that runs it', () => {
+			const step = (attributes: string) => `<p:declare-step ${attributes}><p:input port="source"/><p:identity/></p:declare-step>`;
+			const library = `<p:library ${xmlns}>${step('type="ex:one"')}${step('type="ex:two" name="second"')}${step('type="ex:three"')}</p:library>`;
+			assert.deepEqual(titles([task({ inputPorts: { source: '1.xml' } }), task({ label: 'u', step: 'second', inputPorts: { source: '2.xml' } })], {}, [], library), ['source: 1.xml', 'source: 2.xml']);
+			assert.deepEqual(titles([task({ step: 'ex:three', inputPorts: { source: '3.xml' } })], {}, [], library), ['source: 3.xml']);
+		});
+
+		test('an output of several documents: the files written, in order', () => {
+			const out = path.join(dir, 'pages');
+			assert.deepEqual(XProcPortFiles.written(path.join(out, 'p%d.xml')), []);
+			fs.mkdirSync(out);
+			['p10.xml', 'p2.xml', 'p.xml', 'p1.xmlx', 'pa.xml'].forEach((name) => fs.writeFileSync(path.join(out, name), ''));
+			assert.deepEqual(XProcPortFiles.written(path.join(out, 'p%d.xml')).map((file) => path.basename(file)), ['p2.xml', 'p10.xml']);
+			assert.deepEqual(XProcPortFiles.written(path.join(out, 'none.xml')), [path.join(out, 'none.xml')]);
+		});
+	});
+
 	suite('Quick Run checks the XML Calabash its task uses', () => {
 		// in a workspace folder, so skipped without one
 		const run = async (name: string, calabashPath?: string) => {
@@ -266,6 +322,47 @@ suite('XProc: running pipelines', () => {
 			const result = path.join(spaced, 'the result.xml');
 			assert.strictEqual(await runTask({ label: 'runs', pipelineFile: path.join(spaced, 'p.xpl'), inputPorts: { source: path.join(spaced, 'in put.xml') }, outputPorts: { result }, pipelineOptions: { n: '?1 + 2' }, serialization: { 'omit-xml-declaration': true } }), 0);
 			assert.strictEqual(fs.readFileSync(result, 'utf8').trim(), '<doc n="3"/>');
+		});
+
+		test('the ports\' files above them: picked in the run, and opened from there', async () => {
+			const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+			const tasksFile = path.join(root, '.vscode', 'tasks.json');
+			const before = fs.existsSync(tasksFile) ? fs.readFileSync(tasksFile, 'utf8') : undefined;
+			const [pipelineFile, input, result] = ['ports.xpl', 'ports in.xml', 'ports out.xml'].map((name) => path.join(dir, name));
+			const label = `ports ${Date.now()}`;
+			fs.writeFileSync(input, '<doc/>');
+			fs.writeFileSync(pipelineFile, `<p:declare-step ${xmlns}>\n<p:input port="source"/>\n<p:output port="result"/>\n<p:identity/>\n</p:declare-step>`);
+			fs.mkdirSync(path.dirname(tasksFile), { recursive: true });
+			fs.writeFileSync(tasksFile, JSON.stringify({ version: '2.0.0', tasks: [{ type: 'xproc', label, calabashPath: calabash, pipelineFile, inputPorts: { source: input }, outputPorts: { result: '${command:xslt-xpath.pickResultFile}' } }] }));
+			const { pickResultFile } = FileSelection.instance;
+			FileSelection.instance.pickResultFile = async () => { FileSelection.instance.completedPick = true; FileSelection.instance.pickedValues.set(FileSelection.RESULT_LABEL, result); return result; };
+			const { showInformationMessage } = vscode.window;
+			const messages: string[] = [];
+			(vscode.window as { showInformationMessage: unknown }).showInformationMessage = async (message: string) => { messages.push(message); };
+			const lenses = async () => (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', vscode.Uri.file(pipelineFile), 10)).map(({ range, command }) => ({ line: range.start.line, command: command! }));
+			try {
+				await vscode.window.showTextDocument(vscode.Uri.file(pipelineFile));
+				assert.deepEqual((await lenses()).map(({ line, command }) => [line, command.title]), [[1, input], [2, 'file picked when run']]);
+				await vscode.commands.executeCommand(XProcRun.runCommand);
+				let found = await lenses();
+				for (let i = 0; i < 100 && found[1].command.title !== result; i++) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					found = await lenses();
+				}
+				assert.strictEqual(found[1].command.title, result);
+				for (const [i, file] of [input, result].entries()) {
+					await vscode.commands.executeCommand(found[i].command.command, ...found[i].command.arguments!);
+					assert.strictEqual(vscode.window.activeTextEditor?.document.fileName, file);
+					await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+				}
+				fs.rmSync(result);
+				await vscode.commands.executeCommand(found[1].command.command, ...found[1].command.arguments!);
+				assert.include(messages[messages.length - 1], 'hasn\'t been written yet');
+			} finally {
+				FileSelection.instance.pickResultFile = pickResultFile;
+				(vscode.window as { showInformationMessage: unknown }).showInformationMessage = showInformationMessage;
+				before === undefined ? fs.rmSync(tasksFile) : fs.writeFileSync(tasksFile, before);
+			}
 		});
 
 		test('a pipeline with an error: a failed run, and a problem at its line', async () => {
