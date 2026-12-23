@@ -44,7 +44,7 @@ import { SaxonJsTaskProvider } from './saxonJsTaskProvider';
 import { SaxonCTaskProvider } from './saxonCTaskProvider';
 import { XProcCompletions } from './xprocCompletions';
 import { XProcHover } from './xprocHover';
-import { XProcHrefs } from './xprocHrefs';
+import { MissingFiles } from './missingFiles';
 import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
 import { XProcPortFiles } from './xprocPortFiles';
@@ -587,7 +587,12 @@ export function activate(context: vscode.ExtensionContext) {
 	}));
 	// Go to Definition, Find All References, Rename and links
 	XProcNavigation.register(context, xprocDefinitionProvider);
-	XProcHrefs.register(context, (document) => xprocSymbolProvider.getDocumentSymbols(document, false));
+	MissingFiles.register(context, {
+		xslt: (document) => xsltSymbolProvider.getDocumentSymbols(document, false),
+		sch: (document) => schSymbolProvider.getDocumentSymbols(document, false),
+		xspec: (document) => xspecSymbolProvider.getDocumentSymbols(document, false),
+		xproc: (document) => xprocSymbolProvider.getDocumentSymbols(document, false)
+	}, XsltSymbolProvider.isOpenInEditor);
 	context.subscriptions.push(vscode.languages.registerCodeActionsProvider('xproc', { provideCodeActions: (document, _range, actionContext) => XProcProblems.codeActions(document, actionContext.diagnostics) },
 		{ providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }));
 	// '"', "'" and '<' for the parameters of a named template, in an xsl:call-template

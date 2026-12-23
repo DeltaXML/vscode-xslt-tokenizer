@@ -34,18 +34,6 @@ export class XProcHrefs {
 	// the steps that write files, by the attributes for where
 	private static readonly writing = /^(?:store|file-(?:copy|move|mkdir|touch|create-tempfile))$/;
 
-	// checks the pipelines shown again when a file that isn't found may have been created, or one may have gone: VS Code
-	// doesn't ask for a pipeline's problems again until its text changes. check: finds the problems of a pipeline
-	public static register(context: vscode.ExtensionContext, check: (document: vscode.TextDocument) => Promise<unknown>) {
-		const recheck = (all: boolean) => new Set(vscode.window.visibleTextEditors.map((editor) => editor.document)).forEach((document) => {
-			if (document.languageId === 'xproc' && (all || vscode.languages.getDiagnostics(document.uri).some(({ message }) => /^XProc: the file '.*' isn't found: |^Included\/imported file '.*' not found$/.test(message)))) {
-				check(document).then(undefined, () => undefined);
-			}
-		});
-		context.subscriptions.push(vscode.window.onDidChangeVisibleTextEditors(() => recheck(false)), vscode.workspace.onDidSaveTextDocument(() => recheck(false)), vscode.workspace.onDidCreateFiles(() => recheck(false)),
-			vscode.workspace.onDidDeleteFiles(() => recheck(true)), vscode.workspace.onDidRenameFiles(() => recheck(true)));
-	}
-
 	private static find(text: string, fileName: string): Href[] {
 		const root = parseXml(text);
 		if (!root || XProcLexing.isVersion1Root(root)) {
