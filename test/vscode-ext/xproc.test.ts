@@ -111,6 +111,22 @@ suite('XProc', () => {
 		assert.deepEqual(await problems(xslt(template('<a b="{name()}">{name()}</a>'))), []);
 	});
 
+	test('an option or variable is matched by its namespace, not its prefix', async () => {
+		const option = '<p:option xmlns:my="urn:a" name="my:opt" select="1"/>';
+		const use = (reference: string, uri = 'urn:a') => `<p:identity xmlns:m="${uri}"><p:with-input><r>{${reference}}</r></p:with-input></p:identity>`;
+		assert.deepEqual(await problems(pipeline(option + use('$m:opt'))), []);
+		assert.deepEqual(await problems(pipeline(option + use('$Q{urn:a}opt'))), []);
+		assert.deepEqual(await problems(pipeline('<p:variable name="v" select="1"/>' + use('$Q{}v'))), []);
+		// another namespace: neither resolved nor used
+		const other = await problems(pipeline(option + use('$m:opt', 'urn:b')));
+		assert.lengthOf(concerning(other, '$m:opt cannot be resolved'), 1, other.join('\n'));
+		assert.lengthOf(other, 2, other.join('\n'));
+		// not in scope: an option of the pipeline, in a step declared in it - and a variable, before it's declared
+		const nested = `${option}<p:declare-step type="my:step" xmlns:my="urn:a"><p:output port="result"/>${use('$m:opt')}</p:declare-step>`;
+		assert.lengthOf(concerning(await problems(pipeline(nested + '<p:identity/>')), '$m:opt cannot be resolved'), 1);
+		assert.lengthOf(concerning(await problems(pipeline(use('$m:opt') + option.replace('p:option', 'p:variable'))), '$m:opt cannot be resolved'), 1);
+	});
+
 	test('an inline stylesheet: its imports, relative to the pipeline', async () => {
 		assert.deepEqual(await problems(xslt('<xsl:import href="functions.xsl"/>' + template('<xsl:value-of select="f:double(2)"/>'))), []);
 		assert.lengthOf(concerning(await problems(xslt('<xsl:import href="none.xsl"/>')), 'none.xsl'), 1);

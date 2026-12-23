@@ -3783,6 +3783,17 @@ export class XsltTokenDiagnostics {
 		}
 		if (docType === DocumentTypes.XPROC) {
 			const external = XProcScope.externalOptions(documentText);
+			// a reference to an option or variable in scope with another prefix for its namespace, or as an EQName, e.g. $m:opt for
+			// my:opt - which isn't unused then
+			unresolvedXsltVariableReferences = unresolvedXsltVariableReferences.filter((token) => {
+				const name = token.value.replace(/^\$/, '');
+				const expandedName = /[:{]/.test(name) ? expandedNameAt(name, token) : name;
+				const variable = XProcScope.variablesAt(documentText, tokenOffset(token)).find((v) => v.expandedName === expandedName);
+				if (variable) {
+					external.push({ start: variable.start, end: documentText.indexOf('>', variable.start) });
+				}
+				return !variable;
+			});
 			xsltVariableDeclarations = xsltVariableDeclarations.filter((token) => {
 				const offset = document.offsetAt(new vscode.Position(token.line, token.startCharacter));
 				return !external.some(({ start, end }) => offset > start && offset < end);

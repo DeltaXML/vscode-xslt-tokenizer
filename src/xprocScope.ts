@@ -64,12 +64,13 @@ export class XProcScope {
 	}
 
 	// the options and variables in scope at a position: those before it, in the elements it's in - but of those outside the
-	// innermost p:declare-step, only the static options. Those imported aren't included
-	public static variablesAt(text: string, offset: number): { name: string, as?: string }[] {
+	// innermost p:declare-step, only the static options. Those imported aren't included. expandedName: the name with its
+	// namespace in place of a prefix, e.g. Q{urn:a}b, by the bindings of the element that declares it; start: that element's offset
+	public static variablesAt(text: string, offset: number): { name: string, expandedName: string, start: number, as?: string }[] {
 		// the element whose start tag the position is in isn't in scope for itself
 		const tagStart = text.lastIndexOf('<', offset - 1);
 		const inTag = tagStart > -1 && !/^<(?:[!?/]|(?:[^"'>]|"[^"]*"|'[^']*')*>)/.test(text.substring(tagStart, offset));
-		const variables = new Map<string, string | undefined>();
+		const variables = new Map<string, { name: string, expandedName: string, start: number, as?: string }>();
 		let onlyStatic = false;
 		for (let node = XProcSignatures.openNode(text.substring(0, inTag ? tagStart : offset)); node; node = node.parent) {
 			const isLibrary = node.localName === 'library';
@@ -79,13 +80,19 @@ export class XProcScope {
 			}
 			[...node.element.children].reverse().filter((child) => ['option', 'variable'].some((name) => XProcLexing.childrenNamed(node!.element, name).includes(child))).forEach((child) => {
 				const name = child.attributes.get('name')?.trim();
-				if (name && !variables.has(name) && (!onlyStatic || isLibrary || XProcScope.isTrue(child.attributes.get('static')))) {
-					variables.set(name, child.attributes.get('as')?.trim());
+				const expandedName = name ? ModulePrefixes.expandedName(name, XProcScope.bindingsOf(child)) : '';
+				if (name && !variables.has(expandedName) && (!onlyStatic || isLibrary || XProcScope.isTrue(child.attributes.get('static')))) {
+					variables.set(expandedName, { name, expandedName, start: child.start, as: child.attributes.get('as')?.trim() });
 				}
 			});
 			onlyStatic = onlyStatic || node.localName === 'declare-step';
 		}
-		return [...variables].map(([name, as]) => ({ name, as }));
+		return [...variables.values()];
+	}
+
+	// the namespace bindings in scope for an element
+	private static bindingsOf(element: XmlElement | undefined): Map<string, string> {
+		return element ? new Map([...XProcScope.bindingsOf(element.parent), ...ModulePrefixes.fromRootAttributes(element.attributes)]) : new Map();
 	}
 
 	// the ranges of the options that aren't unused when nothing in the file uses them: a library's public options, for the
