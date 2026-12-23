@@ -8,7 +8,7 @@ each time, with a caption for each step. It isn't published: `scripts/**` is in 
 Do every step yourself; the script just gives you a fresh workspace for each retake. From the terminal:
 
 ```sh
-scripts/demo/reset-workspace.sh 1    # 1 or 2: debug-xpath.xsl and orders.xml; 3: the XSpec demo; 4: the packages demo
+scripts/demo/reset-workspace.sh 1    # 1 or 2: debug-xpath.xsl and orders.xml; 3: XSpec; 4: packages; 5: Schematron; 6: XProc
 ```
 
 It empties `/Users/Shared/xslt-demo` - a path with no user name in it - and copies in fresh sample files - no `.vscode` folder, so no `tasks.json`, and no
@@ -17,6 +17,10 @@ the editors in that window (Cmd+K W); after it, run **Debug: Remove All Breakpoi
 committed samples in `sample/` are never changed. For no user name anywhere on screen, also point the
 `XSLT.tasks.saxonJar` setting at a copy of the Saxon jar outside your home folder, e.g. in `/Users/Shared/saxon/`: the
 terminal shows the jar's path when a task runs.
+
+The XProc demo (6) is `order-report.xpl`, a pipeline of three stylesheets: set `XSLT.tasks.xmlCalabashPath` to a copy of
+XML Calabash 3, also outside your home folder. Quick Run asks for its input, `orders.xml`, and a result file, e.g.
+`report.html`.
 
 The modes below - captions, step mode and automatic - are optional.
 

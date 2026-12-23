@@ -9,6 +9,7 @@
 #   scripts/demo/reset-workspace.sh 3    # XSpec testing                (sample/xspec-demo)
 #   scripts/demo/reset-workspace.sh 4    # XSLT packages                (sample/packages-demo)
 #   scripts/demo/reset-workspace.sh 5    # Schematron                   (sample/schematron-demo)
+#   scripts/demo/reset-workspace.sh 6    # XProc pipelines              (sample/xproc-demo)
 #
 # Open the workspace with the 'Demo: Record Videos' launch configuration. Before running this, close the editors in that
 # window (Cmd+K W); afterwards, run 'Debug: Remove All Breakpoints' there if breakpoints are left from the last take.
@@ -29,8 +30,9 @@ case "$video" in
 	3) source="$SAMPLES/xspec-demo"; files=() ;;
 	4) source="$SAMPLES/packages-demo"; files=() ;;
 	5) source="$SAMPLES/schematron-demo"; files=() ;;
+	6) source="$SAMPLES/xproc-demo"; files=() ;;
 	*)
-		echo "usage: $0 <video: 1, 2, 3, 4 or 5>" >&2
+		echo "usage: $0 <video: 1, 2, 3, 4, 5 or 6>" >&2
 		exit 1
 		;;
 esac
