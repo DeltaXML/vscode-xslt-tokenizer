@@ -84,9 +84,57 @@ suite('XProc', () => {
 		assert.lengthOf(reported, 2, reported.join('\n'));
 	});
 
-	test('an inline stylesheet, whose instructions aren\'t checked as a module\'s', async () => {
-		assert.deepEqual(await problems(pipeline(`<p:xslt><p:with-input port="stylesheet"><p:inline expand-text="false"><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
-<xsl:template match="/"><xsl:variable name="x" select="1"/><xsl:value-of select="$x"/>{$y}</xsl:template></xsl:stylesheet></p:inline></p:with-input></p:xslt>`)), []);
+	// step, input: attributes of the p:xslt and its p:with-input
+	const xslt = (content: string, { step = '', input = 'port="stylesheet" expand-text="false"' } = {}) =>
+		pipeline(`<p:option name="opt" select="1"/><p:xslt message="{$opt}" ${step}><p:with-input ${input}><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">\n${content}\n</xsl:stylesheet></p:with-input></p:xslt>`);
+	const template = (content: string) => `<xsl:template match="/">${content}</xsl:template>`;
+
+	test('an inline stylesheet is checked as a module of its own, where it is in the pipeline', async () => {
+		const reported = await problems(xslt(template('<xsl:variable name="a" select="1"/><xsl:value-of select="$a + $missing"/><xsl:value-of select="$opt"/><xsl:value-off select="1"/><xsl:call-template name="nowhere"/><xsl:value-of select="none(1)"/>')));
+		assert.deepEqual(reported.map((m) => m.split(': X')[0]), ['$missing', '$opt', 'xsl:value-off', '"nowhere"', 'none'], reported.join('\n'));
+	});
+
+	test('an inline stylesheet: the pipeline\'s namespaces, and problems on the line of its start tag', async () => {
+		assert.deepEqual(await problems(xslt('<xsl:function name="f:one" as="xs:integer"><xsl:sequence select="1"/></xsl:function>' + template('<xsl:value-of select="f:one()"/>'))), []);
+		// after the namespaces that are added to the start tag to check it
+		const line = xslt(template('<xsl:value-of select="$missing"/>')).replace('version="3.0">\n<xsl:t', 'version="3.0"><xsl:t');
+		assert.include(line, 'version="3.0"><xsl:template match="/"><xsl:value-of');
+		assert.deepEqual((await problems(line)).map((m) => m.split(': X')[0]), ['$missing']);
+	});
+
+	test('an inline stylesheet: value templates the pipeline expands first, unless they\'re turned off', async () => {
+		const input = 'port="stylesheet"';
+		assert.deepEqual(await problems(xslt(template('<a b="{{name()}}">{$opt}</a>'), { input })), []);
+		assert.lengthOf(concerning(await problems(xslt(template('<a b="{{$missing}}"/>'), { input })), '$missing cannot be resolved'), 1);
+		// an attribute's value isn't known, so only the pipeline's own check of it is made
+		assert.deepEqual((await problems(xslt(template('<a b="{$x}"/><xsl:value-of select="$y"/>'), { input }))).map((m) => m.split(':')[0]), ['$x']);
+		assert.deepEqual(await problems(xslt(template('<a b="{name()}">{name()}</a>'))), []);
+	});
+
+	test('an inline stylesheet: its imports, relative to the pipeline', async () => {
+		assert.deepEqual(await problems(xslt('<xsl:import href="functions.xsl"/>' + template('<xsl:value-of select="f:double(2)"/>'))), []);
+		assert.lengthOf(concerning(await problems(xslt('<xsl:import href="none.xsl"/>')), 'none.xsl'), 1);
+	});
+
+	test('an inline stylesheet: the mode the step starts in', async () => {
+		const mode = template('<b/>') + '<xsl:template match="doc" mode="m"><a/></xsl:template>';
+		assert.lengthOf(await problems(xslt(mode)), 1);
+		assert.deepEqual(await problems(xslt(mode, { step: 'initial-mode="m"' })), []);
+	});
+
+	test('an inline stylesheet that isn\'t checked: one that\'s the source of a step, or still being typed', async () => {
+		const wrong = template('<xsl:value-of select="$missing"/>');
+		assert.deepEqual(await problems(pipeline(`<p:identity><p:with-input expand-text="false"><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">${wrong}</xsl:stylesheet></p:with-input></p:identity>`)), []);
+		assert.deepEqual(concerning(await problems(xslt(wrong).replace('</xsl:stylesheet>', '')), '$missing'), []);
+	});
+
+	test('an inline stylesheet in a p:inline: hints too', async () => {
+		const reported = await problems(pipeline(`<p:xslt><p:with-input port="stylesheet"><p:inline expand-text="false"><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
+<xsl:template match="/"><xsl:variable name="x" select="1"/><xsl:value-of select="$x"/>{$y}</xsl:template></xsl:stylesheet></p:inline></p:with-input></p:xslt>`));
+		assert.lengthOf(reported, 1);
+		assert.include(reported[0], 'is output as written: expand-text is off');
+		assert.lengthOf(await problems(pipeline(`<p:xslt><p:with-input port="stylesheet"><p:inline expand-text="false"><xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
+<xsl:template match="/"><xsl:variable name="x" select="1"/></xsl:template></xsl:stylesheet></p:inline></p:with-input></p:xslt>`)), 1);
 	});
 
 	test('a step type declared twice - once, though it\'s a function with or without options', async () => {

@@ -21,6 +21,7 @@ import { HrefPaths, ImportProblem } from './hrefPaths';
 import { SaxonTaskProvider } from './saxonTaskProvider';
 import { XsltDebugOutputs } from './xsltDebug';
 import { XSpecNodeNames } from './xspecNodeNames';
+import { XProcInlineXslt } from './xprocInlineXslt';
 import { XProcOutline } from './xprocOutline';
 
 interface ImportedGlobals {
@@ -313,6 +314,8 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 
 		await processNestedGlobals();
 
+		const inlineDiagnostics = this.docType === DocumentTypes.XPROC ? await XsltSymbolProvider.inlineXsltDiagnostics(document) : [];
+
 		return new Promise((resolve, reject) => {
 			let symbols: vscode.DocumentSymbol[] = [];
 			let allImportedGlobals: GlobalInstructionData[] = [];
@@ -388,7 +391,7 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 				}
 				importDiagnostics.push(diagnostic);
 			});
-			const allDiagnostics = XsltTokenDiagnostics.labelled(importDiagnostics.concat(diagnostics));
+			const allDiagnostics = XsltTokenDiagnostics.labelled(importDiagnostics.concat(diagnostics, inlineDiagnostics));
 			if (topLevel) {
 				// a check with a top-level stylesheet given: only its results, apart from the editor's
 				this.topLevelChecks.set(XsltSymbolProvider.topLevelKey(document, topLevel), { diagnostics: allDiagnostics, own: globalInstructionData, imported: allImportedGlobals });
@@ -590,7 +593,7 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 	}
 
 	// the diagnostics of the module, with its imports and includes, and the parent (see processTopLevelImports)
-	private static async moduleDiagnostics(document: vscode.TextDocument, parent: boolean | string, languageConfig: LanguageConfiguration = XSLTConfiguration.configuration): Promise<vscode.Diagnostic[]> {
+	private static async moduleDiagnostics(document: vscode.TextDocument, parent: boolean | string, languageConfig: LanguageConfiguration = XSLTConfiguration.configuration, withImportProblems = false): Promise<vscode.Diagnostic[]> {
 		const xslLexer = new XslLexer(languageConfig);
 		xslLexer.provideCharLevelState = true;
 		const allTokens = xslLexer.analyse(document.getText());
@@ -609,8 +612,27 @@ export class XsltSymbolProvider implements vscode.DocumentSymbolProvider {
 		}));
 		const withPackages = XsltSymbolProvider.withPackageComponents(document, globalInstructionData, importedGlobals, xsltPackages);
 		ModulePrefixes.toModule(withPackages, xslLexer.prefixBindings);
-		return XsltSymbolProvider.packageDiagnostics(document, globalInstructionData, xslLexer.prefixBindings, xsltPackages, withPackages,
+		const diagnostics = XsltSymbolProvider.packageDiagnostics(document, globalInstructionData, xslLexer.prefixBindings, xsltPackages, withPackages,
 			XsltTokenDiagnostics.calculateDiagnostics({ ...languageConfig, isVersion4: xslLexer.isXSLT40 }, languageConfig.docType, document, allTokens, globalInstructionData, withPackages, []));
+		if (withImportProblems) {
+			globalInstructionData.filter((data) => data.type === GlobalInstructionType.Import || data.type === GlobalInstructionType.Include).forEach((data) => {
+				const problem = HrefPaths.importProblem(data.name, document.fileName);
+				const target = HrefPaths.toPath(data.name, document.fileName);
+				if (problem || summary.globals.some((globals) => globals.error && globals.href === target)) {
+					diagnostics.push(XsltTokenDiagnostics.createImportDiagnostic(data, problem, document.getText()));
+				}
+			});
+		}
+		return languageConfig.docType === DocumentTypes.XPROC ? diagnostics.concat(await XsltSymbolProvider.inlineXsltDiagnostics(document)) : diagnostics;
+	}
+
+	// XProc: the problems of the stylesheets written in a pipeline, each checked as a module on its own
+	private static async inlineXsltDiagnostics(pipeline: vscode.TextDocument): Promise<vscode.Diagnostic[]> {
+		const diagnostics: vscode.Diagnostic[] = [];
+		for (const stylesheet of XProcInlineXslt.stylesheets(pipeline)) {
+			diagnostics.push(...stylesheet.inPipeline(await XsltSymbolProvider.moduleDiagnostics(stylesheet.document, false, XSLTConfiguration.configuration, true)));
+		}
+		return diagnostics;
 	}
 
 	public static selectTextWithSymbol(symbol: vscode.DocumentSymbol | undefined) {
