@@ -8,7 +8,7 @@
  *  DeltaXML Ltd.
  */
 import * as vscode from 'vscode';
-import { HrefPaths } from './hrefPaths';
+import { XProcHrefs } from './xprocHrefs';
 import { ReadableStep, XProcConnections } from './xprocConnections';
 import { XProcLexing } from './xprocLexing';
 import { XProcProblems } from './xprocProblems';
@@ -51,7 +51,7 @@ export class XProcNavigation {
 				prepareRename: (document, position) => XProcNavigation.renameRange(document, position),
 				provideRenameEdits: (document, position, newName) => XProcNavigation.rename(document, position, newName)
 			}),
-			vscode.languages.registerDocumentLinkProvider(selector, { provideDocumentLinks: (document) => XProcNavigation.links(document) }));
+			vscode.languages.registerDocumentLinkProvider(selector, { provideDocumentLinks: (document) => XProcHrefs.links(document) }));
 	}
 
 	// ---------------------------------------------------------------- the names in a file
@@ -282,18 +282,6 @@ export class XProcNavigation {
 		}
 		const tag = text.substring(element.start, element.contentStart).replace(/\s+/g, ' ');
 		return new vscode.Hover(new vscode.MarkdownString().appendCodeblock(tag, 'xml'), new vscode.Range(document.positionAt(occurrence.start), document.positionAt(occurrence.end)));
-	}
-
-	// the files that a pipeline's href attributes refer to
-	public static links(document: vscode.TextDocument): vscode.DocumentLink[] {
-		const text = document.getText();
-		const fileName = document.uri.scheme === 'file' ? document.fileName : undefined;
-		return XProcSignatures.nodes(parseXml(text)).filter((node) => node.item.role === 'xproc').flatMap((node) => {
-			const href = XProcSignatures.attributeRanges(text, node.element).find((attribute) => attribute.name === 'href');
-			const value = node.element.attributes.get('href')?.trim();
-			const path = href && value && !/[{}]/.test(value) ? HrefPaths.toPath(value, fileName) : undefined;
-			return path !== undefined && XProcProblems.isFile(path) ? [new vscode.DocumentLink(new vscode.Range(document.positionAt(href!.valueStart), document.positionAt(href!.valueEnd)), vscode.Uri.file(path))] : [];
-		});
 	}
 
 	// what can be read by a connection at an offset: the names of steps, each with its ports - or for depends, the steps

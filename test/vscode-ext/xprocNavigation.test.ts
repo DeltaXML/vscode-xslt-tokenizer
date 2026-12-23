@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { assert } from 'chai';
 import * as vscode from 'vscode';
+import { XProcHrefs } from '../../src/xprocHrefs';
 import { XProcProblems } from '../../src/xprocProblems';
 
 suite('XProc navigation', () => {
@@ -138,6 +139,48 @@ suite('XProc navigation', () => {
 		assert.include(hovers.flatMap((h) => h.contents.map((c) => typeof c === 'string' ? c : c.value)).join('\n'), '<p:identity name="one"/>');
 		const links = await vscode.commands.executeCommand<vscode.DocumentLink[]>('vscode.executeLinkProvider', document.uri);
 		assert.deepEqual(links.filter((l) => l.target?.scheme === 'file').map((l) => l.target!.fsPath), [library]);
+	});
+
+	const missing = async (body: string) => XProcHrefs.problems((await at(`${body}|`)).document).map((d) => `${vscode.DiagnosticSeverity[d.severity]}: ${d.message.replace(/^XProc: the file '([^']*)'.*$/, '$1')}`);
+	const load = (href: string) => `<p:load href="${href}"/>`;
+
+	test('links: also to a file that isn\'t there, which VS Code offers to create - not one that\'s written, or isn\'t known', async () => {
+		const { document } = await at(`<p:xslt><p:with-input port="stylesheet" href="no%20ne.xsl"/></p:xslt><p:store href="out.xml"/><p:load href="{'a'}.xml"/><p:load href="http://example.com/a.xml"/><p:load href="folder/"/>
+<p:identity><p:with-input xml:base="sub/"><p:document href="a.xml"/><p:inline><p:document href="b.xml"/></p:inline></p:with-input></p:identity>|`);
+		const links = await vscode.commands.executeCommand<vscode.DocumentLink[]>('vscode.executeLinkProvider', document.uri);
+		assert.deepEqual(links.filter((l) => l.target?.scheme === 'file').map((l) => l.target!.fsPath).sort(), [library, path.join(dir, 'no ne.xsl'), path.join(dir, 'sub', 'a.xml')].sort());
+	});
+
+	test('files that aren\'t found: those a step reads', async () => {
+		assert.deepEqual(await missing('<p:xslt><p:with-input port="stylesheet" href="none.xsl"/></p:xslt><p:identity><p:with-input><p:document href="none.xml"/></p:with-input></p:identity>' + load('no.xml')), ['Error: none.xsl', 'Error: none.xml', 'Error: no.xml']);
+		assert.deepEqual(await missing(load('library.xpl') + load('{$x}.xml') + load('http://example.com/a.xml') + '<p:load use-when="false()" href="none.xml"/><p:file-info href="none.xml"/><p:file-delete href="none.xml"/>'), []);
+		assert.lengthOf(await missing(load('%gg')), 1);
+	});
+
+	test('files that aren\'t found: not those the pipeline writes - and a warning where they may not be needed', async () => {
+		assert.deepEqual(await missing('<p:store href="tmp.xml"/>' + load('tmp.xml') + '<p:file-mkdir href="new/"/>' + load('new/a.xml') + '<p:file-copy href="library.xpl" target="copy.xpl"/>' + load('copy.xpl')), []);
+		assert.deepEqual(await missing('<p:store href="{$x}"/>' + load('tmp.xml')), ['Warning: tmp.xml']);
+		assert.deepEqual(await missing(`<p:try>${load('tmp.xml')}<p:catch><p:identity/></p:catch></p:try>`), ['Warning: tmp.xml']);
+	});
+
+	test('files that aren\'t found, in the editor: until they\'re created', async () => {
+		const { document } = await at('<p:xslt><p:with-input port="stylesheet" href="later.xsl"/></p:xslt>|');
+		const changed = await vscode.workspace.openTextDocument(vscode.Uri.file(file('both.xpl', document.getText().replace('library.xpl', 'later.xpl'))));
+		const messages = () => vscode.languages.getDiagnostics(changed.uri).map((d) => d.message).filter((m) => m.includes('later.'));
+		const until = async (count: number) => {
+			for (let i = 0; i < 50 && messages().length !== count; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.lengthOf(messages(), count, messages().join('\n'));
+		};
+		await vscode.window.showTextDocument(changed);
+		await until(2);
+		const stylesheet = file('later.xsl', '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0"/>');
+		file('later.xpl', fs.readFileSync(library, 'utf8'));
+		await vscode.window.showTextDocument(vscode.Uri.file(stylesheet));
+		await vscode.window.showTextDocument(changed);
+		await until(0);
+		await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 	});
 
 	test('outline: what identifies each element, and its kind', async () => {

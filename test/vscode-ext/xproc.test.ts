@@ -145,7 +145,7 @@ suite('XProc', () => {
 	});
 
 	test('p:run: its options\' values are XPath', async () => {
-		assert.deepEqual(await problems(pipeline('<p:option name="o" as="map(*)"/><p:run><p:with-input href="p.xpl"/><p:run-option name="o" select="$o"/></p:run>')), []);
+		assert.deepEqual(await problems(pipeline('<p:option name="o" as="map(*)"/><p:run><p:with-input href="library.xpl"/><p:run-option name="o" select="$o"/></p:run>')), []);
 	});
 
 	test('an unknown XProc function, and an XPath error', async () => {

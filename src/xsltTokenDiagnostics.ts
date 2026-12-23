@@ -5,6 +5,7 @@
  *  DeltaXML Ltd. - xsltTokenDiagnostics
  */
 import { XProcLexing } from './xprocLexing';
+import { XProcHrefs } from './xprocHrefs';
 import { XProcProblems } from './xprocProblems';
 import { XProcScope } from './xprocScope';
 import * as vscode from 'vscode';
@@ -3912,7 +3913,7 @@ export class XsltTokenDiagnostics {
 			allDiagnostics.forEach((d) => d.message = d.message.replace(/^XSLT: Duplicate function name and arity: '(.*)#\d+'$/, "XProc: XS0036: the step type '$1' is declared more than once"));
 			allDiagnostics = allDiagnostics.filter((d, i) => !d.message.startsWith('XProc: XS0036') || allDiagnostics.findIndex((e) => e.message === d.message && e.range.isEqual(d.range)) === i);
 			// how steps are used, compared with their declarations: options and input ports - and other elements' attributes
-			allDiagnostics.push(...XProcProblems.problems(document));
+			allDiagnostics.push(...XProcProblems.problems(document), ...XProcHrefs.problems(document));
 		}
 		if ((docType === DocumentTypes.XSLT || docType === DocumentTypes.XSLT40) && StaticHrefs.hasUnresolved(documentText)) {
 			XsltTokenDiagnostics.allowForUnresolvedImports(allDiagnostics);
