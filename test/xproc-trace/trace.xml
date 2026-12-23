@@ -1,0 +1,541 @@
+<trace xmlns="https://xmlcalabash.com/ns/trace" xmlns:cx="http://xmlcalabash.com/ns/extensions" xmlns:p="http://www.w3.org/ns/xproc">
+<thread id="1">
+<step id="declare-step_87" name="!declare-step_87" type="p:declare-step">
+<step id="declare-step_87_head" name="!declare-step_87/head" type="cx:head"/>
+<step id="inline" name="!inline" type="cx:inline">
+<document id="4" content-type="application/xml">
+<from id="inline" port="result"/>
+<to id="late" port="source"/>
+<location filename="docs/inline.xml"/>
+</document>
+</step>
+<step id="try" name="!try" type="p:try">
+<step id="try_head" name="!try/head" type="cx:head"/>
+<step id="group" name="!group" type="p:group" error="Q{urn:my}e">
+<step id="group_head" name="!group/head" type="cx:head"/>
+<step id="inline_2" name="!inline_2" type="cx:inline">
+<document id="5" content-type="application/xml">
+<from id="inline_2" port="result"/>
+<to id="error" port="source"/>
+<location filename="docs/inline_2.xml"/>
+</document>
+</step>
+<step id="error" name="!error" type="p:error" error="Q{urn:my}e"/>
+</step>
+<step id="catch" name="!catch" type="p:catch">
+<step id="catch_head" name="!catch/head" type="cx:head"/>
+<step id="inline_3" name="!inline_3" type="cx:inline">
+<document id="7" content-type="application/xml">
+<from id="inline_3" port="result"/>
+<to id="identity_3" port="source"/>
+<location filename="docs/inline_3.xml"/>
+</document>
+</step>
+<step id="identity_3" name="!identity_3" type="p:identity">
+<document id="7" content-type="application/xml">
+<from id="identity_3" port="result"/>
+<to id="catch_foot" port="!result"/>
+<location filename="docs/inline_3.xml"/>
+</document>
+<document id="7" content-type="application/xml">
+<from id="catch_foot" port="!result"/>
+<to id="try_foot" port="!result"/>
+<location filename="docs/inline_3.xml"/>
+</document>
+</step>
+<step id="catch_foot" name="!catch/foot" type="cx:foot"/>
+</step>
+<step id="finally" name="!finally" type="p:finally">
+<step id="finally_head" name="!finally/head" type="cx:head"/>
+<step id="inline_4" name="!inline_4" type="cx:inline">
+<document id="8" content-type="application/xml">
+<from id="inline_4" port="result"/>
+<to id="identity_4" port="source"/>
+<location filename="docs/inline_4.xml"/>
+</document>
+</step>
+<step id="identity_4" name="!identity_4" type="p:identity">
+<document id="8" content-type="application/xml">
+<from id="identity_4" port="result"/>
+<to id="sink" port="source"/>
+<location filename="docs/inline_4.xml"/>
+</document>
+</step>
+<step id="sink" name="!sink" type="p:sink"/>
+<step id="finally_foot" name="!finally/foot" type="cx:foot"/>
+</step>
+<document id="7" content-type="application/xml">
+<from id="try_foot" port="!result"/>
+<to id="declare-step_87_foot" port="result"/>
+<location filename="docs/inline_3.xml"/>
+</document>
+<document id="7" content-type="application/xml">
+<from id="declare-step_87_foot" port="result"/>
+<to id="pipeline-receiver" port="result"/>
+<location filename="docs/inline_3.xml"/>
+</document>
+<step id="try_foot" name="!try/foot" type="cx:foot"/>
+</step>
+<step id="late" name="late" type="p:add-attribute">
+<document id="10" content-type="application/xml">
+<from id="late" port="result"/>
+<to id="splitter" port="source"/>
+<location filename="docs/late.xml"/>
+</document>
+</step>
+<step id="splitter" name="!splitter" type="cx:splitter">
+<document id="10" content-type="application/xml">
+<from id="splitter" port="result1"/>
+<to id="add-attribute_2" port="source"/>
+<location filename="docs/late.xml"/>
+</document>
+<document id="10" content-type="application/xml">
+<from id="splitter" port="result2"/>
+<to id="inner_head" port="source"/>
+<location filename="docs/late.xml"/>
+</document>
+</step>
+<step id="add-attribute_2" name="!add-attribute_2" type="p:add-attribute">
+<document id="12" content-type="application/xml">
+<from id="add-attribute_2" port="result"/>
+<to id="sink_2" port="source"/>
+<location filename="docs/add-attribute_2.xml"/>
+</document>
+</step>
+<step id="inner" name="inner" type="p:declare-step">
+<step id="inner_head" name="inner/head" type="cx:head">
+<document id="10" content-type="application/xml">
+<from id="inner_head" port="source"/>
+<to id="add-attribute_3" port="source"/>
+<location filename="docs/late.xml"/>
+</document>
+</step>
+<step id="add-attribute_3" name="!add-attribute_3" type="p:add-attribute">
+<document id="14" content-type="application/xml">
+<from id="add-attribute_3" port="result"/>
+<to id="inner_foot" port="result"/>
+<location filename="docs/add-attribute_3.xml"/>
+</document>
+<document id="14" content-type="application/xml">
+<from id="inner_foot" port="result"/>
+<to id="splitter_2" port="source"/>
+<location filename="docs/add-attribute_3.xml"/>
+</document>
+</step>
+<step id="inner_foot" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="sink_2" name="!sink_2" type="cx:sink"/>
+<step id="splitter_2" name="!splitter_2" type="cx:splitter">
+<document id="14" content-type="application/xml">
+<from id="splitter_2" port="result1"/>
+<to id="inner_head.2" port="source"/>
+<location filename="docs/add-attribute_3.xml"/>
+</document>
+<document id="14" content-type="application/xml">
+<from id="splitter_2" port="result2"/>
+<to id="select_IC1946" port="source"/>
+<location filename="docs/add-attribute_3.xml"/>
+</document>
+</step>
+<step id="inner.2" name="inner" type="p:declare-step">
+<step id="inner_head.2" name="inner/head" type="cx:head">
+<document id="14" content-type="application/xml">
+<from id="inner_head.2" port="source"/>
+<to id="add-attribute_3.2" port="source"/>
+<location filename="docs/add-attribute_3.xml"/>
+</document>
+</step>
+<step id="add-attribute_3.2" name="!add-attribute_3" type="p:add-attribute">
+<document id="16" content-type="application/xml">
+<from id="add-attribute_3.2" port="result"/>
+<to id="inner_foot.2" port="result"/>
+<location filename="docs/add-attribute_3.2.xml"/>
+</document>
+<document id="16" content-type="application/xml">
+<from id="inner_foot.2" port="result"/>
+<to id="sink_3" port="source"/>
+<location filename="docs/add-attribute_3.2.xml"/>
+</document>
+</step>
+<step id="inner_foot.2" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="select_IC1946" name="!select_IC1946" type="cx:select">
+<document id="19" content-type="application/xml">
+<from id="select_IC1946" port="result"/>
+<to id="for-each_head" port="!source"/>
+<location filename="docs/select_IC1946.xml"/>
+</document>
+<document id="20" content-type="application/xml">
+<from id="select_IC1946" port="result"/>
+<to id="for-each_head" port="!source"/>
+<location filename="docs/select_IC1946-2.xml"/>
+</document>
+</step>
+<step id="for-each" name="!for-each" type="p:for-each">
+<step id="for-each_head" name="!for-each/head" type="cx:head">
+<document id="19" content-type="application/xml">
+<from id="for-each_head" port="current"/>
+<to id="inner_head.3" port="source"/>
+<location filename="docs/select_IC1946.xml"/>
+</document>
+</step>
+<step id="inner.3" name="inner" type="p:declare-step">
+<step id="inner_head.3" name="inner/head" type="cx:head">
+<document id="19" content-type="application/xml">
+<from id="inner_head.3" port="source"/>
+<to id="add-attribute_3.3" port="source"/>
+<location filename="docs/select_IC1946.xml"/>
+</document>
+</step>
+<step id="add-attribute_3.3" name="!add-attribute_3" type="p:add-attribute">
+<document id="22" content-type="application/xml">
+<from id="add-attribute_3.3" port="result"/>
+<to id="inner_foot.3" port="result"/>
+<location filename="docs/add-attribute_3.3.xml"/>
+</document>
+<document id="22" content-type="application/xml">
+<from id="inner_foot.3" port="result"/>
+<to id="inner_head.4" port="source"/>
+<location filename="docs/add-attribute_3.3.xml"/>
+</document>
+</step>
+<step id="inner_foot.3" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="inner.4" name="inner" type="p:declare-step">
+<step id="inner_head.4" name="inner/head" type="cx:head">
+<document id="22" content-type="application/xml">
+<from id="inner_head.4" port="source"/>
+<to id="add-attribute_3.4" port="source"/>
+<location filename="docs/add-attribute_3.3.xml"/>
+</document>
+</step>
+<step id="add-attribute_3.4" name="!add-attribute_3" type="p:add-attribute">
+<document id="24" content-type="application/xml">
+<from id="add-attribute_3.4" port="result"/>
+<to id="inner_foot.4" port="result"/>
+<location filename="docs/add-attribute_3.4.xml"/>
+</document>
+<document id="24" content-type="application/xml">
+<from id="inner_foot.4" port="result"/>
+<to id="declare-step_88_head" port="source"/>
+<location filename="docs/add-attribute_3.4.xml"/>
+</document>
+</step>
+<step id="inner_foot.4" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="declare-step_88" name="!declare-step_88" type="p:declare-step">
+<step id="declare-step_88_head" name="!declare-step_88/head" type="cx:head">
+<document id="24" content-type="application/xml">
+<from id="declare-step_88_head" port="source"/>
+<to id="add-attribute" port="source"/>
+<location filename="docs/add-attribute_3.4.xml"/>
+</document>
+</step>
+<step id="add-attribute" name="!add-attribute" type="p:add-attribute">
+<document id="26" content-type="application/xml">
+<from id="add-attribute" port="result"/>
+<to id="identity" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="identity" name="!identity" type="p:identity">
+<document id="26" content-type="application/xml">
+<from id="identity" port="result"/>
+<to id="declare-step_88_foot" port="result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<document id="26" content-type="application/xml">
+<from id="declare-step_88_foot" port="result"/>
+<to id="splitter_3" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="declare-step_88_foot" name="!declare-step_88/foot" type="cx:foot"/>
+</step>
+<step id="splitter_3" name="!splitter_3" type="cx:splitter">
+<document id="26" content-type="application/xml">
+<from id="splitter_3" port="result1"/>
+<to id="if_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<document id="26" content-type="application/xml">
+<from id="splitter_3" port="result2"/>
+<to id="if_head" port="!source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="if" name="!if" type="p:if">
+<step id="if_head" name="!if/head" type="cx:head">
+<document id="26" content-type="application/xml">
+<from id="if_head" port="!cache_1/result"/>
+<to id="splitter_4" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="splitter_4" name="!splitter_4" type="cx:splitter">
+<document id="26" content-type="application/xml">
+<from id="splitter_4" port="result1"/>
+<to id="when_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<document id="26" content-type="application/xml">
+<from id="splitter_4" port="result2"/>
+<to id="otherwise_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="when_head" name="!when/head" type="cx:head">
+<document id="26" content-type="application/xml">
+<from id="when_head" port="!cache_1/result"/>
+<to id="identity_2" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="expression_IC1953" name="!expression_IC1953" type="cx:expression">
+<document id="27" content-type="application/json">
+<from id="expression_IC1953" port="result"/>
+<to id="guard_IC1956" port="source"/>
+<location filename="docs/expression_IC1953.json"/>
+</document>
+</step>
+<step id="guard_IC1956" name="!guard_IC1956" type="cx:guard"/>
+<step id="otherwise_head" name="!otherwise/head" type="cx:head">
+<document id="26" content-type="application/xml">
+<from id="otherwise_head" port="!cache_1/result"/>
+<to id="identity_5" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<step id="otherwise" name="!otherwise" type="p:otherwise">
+<step id="identity_5" name="!identity_5" type="p:identity">
+<document id="26" content-type="application/xml">
+<from id="identity_5" port="result"/>
+<to id="otherwise_foot" port="!result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+</step>
+<document id="26" content-type="application/xml">
+<from id="otherwise_foot" port="!result"/>
+<to id="if_foot" port="!result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<document id="26" content-type="application/xml">
+<from id="if_foot" port="!result"/>
+<to id="for-each_foot" port="!result"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<document id="26" content-type="application/xml">
+<from id="for-each_foot" port="!result"/>
+<to id="wrap-sequence" port="source"/>
+<location filename="docs/add-attribute.xml"/>
+</document>
+<step id="otherwise_foot" name="!otherwise/foot" type="cx:foot"/>
+</step>
+<step id="if_foot" name="!if/foot" type="cx:foot"/>
+</step>
+<step id="for-each_foot" name="!for-each/foot" type="cx:foot"/>
+<step id="for-each_head" name="!for-each/head" type="cx:head">
+<document id="20" content-type="application/xml">
+<from id="for-each_head" port="current"/>
+<to id="inner_head.3" port="source"/>
+<location filename="docs/select_IC1946-2.xml"/>
+</document>
+</step>
+<step id="inner.3" name="inner" type="p:declare-step">
+<step id="inner_head.3" name="inner/head" type="cx:head">
+<document id="20" content-type="application/xml">
+<from id="inner_head.3" port="source"/>
+<to id="add-attribute_3.3" port="source"/>
+<location filename="docs/select_IC1946-2.xml"/>
+</document>
+</step>
+<step id="add-attribute_3.3" name="!add-attribute_3" type="p:add-attribute">
+<document id="29" content-type="application/xml">
+<from id="add-attribute_3.3" port="result"/>
+<to id="inner_foot.3" port="result"/>
+<location filename="docs/add-attribute_3.3-2.xml"/>
+</document>
+<document id="29" content-type="application/xml">
+<from id="inner_foot.3" port="result"/>
+<to id="inner_head.4" port="source"/>
+<location filename="docs/add-attribute_3.3-2.xml"/>
+</document>
+</step>
+<step id="inner_foot.3" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="inner.4" name="inner" type="p:declare-step">
+<step id="inner_head.4" name="inner/head" type="cx:head">
+<document id="29" content-type="application/xml">
+<from id="inner_head.4" port="source"/>
+<to id="add-attribute_3.4" port="source"/>
+<location filename="docs/add-attribute_3.3-2.xml"/>
+</document>
+</step>
+<step id="add-attribute_3.4" name="!add-attribute_3" type="p:add-attribute">
+<document id="31" content-type="application/xml">
+<from id="add-attribute_3.4" port="result"/>
+<to id="inner_foot.4" port="result"/>
+<location filename="docs/add-attribute_3.4-2.xml"/>
+</document>
+<document id="31" content-type="application/xml">
+<from id="inner_foot.4" port="result"/>
+<to id="declare-step_88_head" port="source"/>
+<location filename="docs/add-attribute_3.4-2.xml"/>
+</document>
+</step>
+<step id="inner_foot.4" name="inner/foot" type="cx:foot"/>
+</step>
+<step id="declare-step_88" name="!declare-step_88" type="p:declare-step">
+<step id="declare-step_88_head" name="!declare-step_88/head" type="cx:head">
+<document id="31" content-type="application/xml">
+<from id="declare-step_88_head" port="source"/>
+<to id="add-attribute" port="source"/>
+<location filename="docs/add-attribute_3.4-2.xml"/>
+</document>
+</step>
+<step id="add-attribute" name="!add-attribute" type="p:add-attribute">
+<document id="33" content-type="application/xml">
+<from id="add-attribute" port="result"/>
+<to id="identity" port="source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="identity" name="!identity" type="p:identity">
+<document id="33" content-type="application/xml">
+<from id="identity" port="result"/>
+<to id="declare-step_88_foot" port="result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<document id="33" content-type="application/xml">
+<from id="declare-step_88_foot" port="result"/>
+<to id="splitter_3" port="source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="declare-step_88_foot" name="!declare-step_88/foot" type="cx:foot"/>
+</step>
+<step id="splitter_3" name="!splitter_3" type="cx:splitter">
+<document id="33" content-type="application/xml">
+<from id="splitter_3" port="result1"/>
+<to id="if_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<document id="33" content-type="application/xml">
+<from id="splitter_3" port="result2"/>
+<to id="if_head" port="!source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="if" name="!if" type="p:if">
+<step id="if_head" name="!if/head" type="cx:head">
+<document id="33" content-type="application/xml">
+<from id="if_head" port="!cache_1/result"/>
+<to id="splitter_4" port="source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="splitter_4" name="!splitter_4" type="cx:splitter">
+<document id="33" content-type="application/xml">
+<from id="splitter_4" port="result1"/>
+<to id="when_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<document id="33" content-type="application/xml">
+<from id="splitter_4" port="result2"/>
+<to id="otherwise_head" port="!cache_1/result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="when_head" name="!when/head" type="cx:head">
+<document id="33" content-type="application/xml">
+<from id="when_head" port="!cache_1/result"/>
+<to id="identity_2" port="source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<step id="expression_IC1953" name="!expression_IC1953" type="cx:expression">
+<document id="34" content-type="application/json">
+<from id="expression_IC1953" port="result"/>
+<to id="guard_IC1956" port="source"/>
+<location filename="docs/expression_IC1953-2.json"/>
+</document>
+</step>
+<step id="guard_IC1956" name="!guard_IC1956" type="cx:guard"/>
+<step id="when" name="!when" type="p:when">
+<step id="identity_2" name="!identity_2" type="p:identity">
+<document id="33" content-type="application/xml">
+<from id="identity_2" port="result"/>
+<to id="when_foot" port="!result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+</step>
+<document id="33" content-type="application/xml">
+<from id="when_foot" port="!result"/>
+<to id="if_foot" port="!result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<document id="33" content-type="application/xml">
+<from id="if_foot" port="!result"/>
+<to id="for-each_foot" port="!result"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<document id="33" content-type="application/xml">
+<from id="for-each_foot" port="!result"/>
+<to id="wrap-sequence" port="source"/>
+<location filename="docs/add-attribute-2.xml"/>
+</document>
+<step id="when_foot" name="!when/foot" type="cx:foot"/>
+</step>
+<step id="if_foot" name="!if/foot" type="cx:foot"/>
+</step>
+<step id="for-each_foot" name="!for-each/foot" type="cx:foot"/>
+</step>
+<step id="sink_3" name="!sink_3" type="cx:sink"/>
+<step id="wrap-sequence" name="!wrap-sequence" type="p:wrap-sequence">
+<document id="35" content-type="application/xml">
+<from id="wrap-sequence" port="result"/>
+<to id="viewport_head" port="!source"/>
+<location filename="docs/wrap-sequence.xml"/>
+</document>
+</step>
+<step id="viewport" name="!viewport" type="p:viewport">
+<step id="viewport_head" name="!viewport/head" type="cx:head">
+<document id="36" content-type="application/xml">
+<from id="viewport_head" port="current"/>
+<to id="add-attribute_4" port="source"/>
+<location filename="docs/viewport_head.xml"/>
+</document>
+</step>
+<step id="add-attribute_4" name="!add-attribute_4" type="p:add-attribute">
+<document id="38" content-type="application/xml">
+<from id="add-attribute_4" port="result"/>
+<to id="viewport_foot" port="result"/>
+<location filename="docs/add-attribute_4.xml"/>
+</document>
+</step>
+<step id="viewport_head" name="!viewport/head" type="cx:head">
+<document id="39" content-type="application/xml">
+<from id="viewport_head" port="current"/>
+<to id="add-attribute_4" port="source"/>
+<location filename="docs/viewport_head-2.xml"/>
+</document>
+</step>
+<step id="add-attribute_4" name="!add-attribute_4" type="p:add-attribute">
+<document id="41" content-type="application/xml">
+<from id="add-attribute_4" port="result"/>
+<to id="viewport_foot" port="result"/>
+<location filename="docs/add-attribute_4-2.xml"/>
+</document>
+</step>
+<document id="42" content-type="application/xml">
+<from id="viewport_foot" port="result"/>
+<to id="sink_4" port="source"/>
+<location filename="docs/viewport_foot.xml"/>
+</document>
+<step id="viewport_foot" name="!viewport/foot" type="cx:foot"/>
+</step>
+<step id="sink_4" name="!sink_4" type="cx:sink"/>
+<step id="declare-step_87_foot" name="!declare-step_87/foot" type="cx:foot"/>
+</step>
+</thread>
+</trace>

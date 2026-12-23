@@ -44,30 +44,19 @@ export class XProcRun {
 	// the labels of the tasks picked for a pipeline with several, the last picked first
 	private static readonly pickedTasks = new Map<string, string[]>();
 	public static readonly taskPicked = new vscode.EventEmitter<void>();
+	private static showTask: (label: string) => void;
+	private static hideTipKey: string;
 
 	// showTask: shows the first matching task of the workspace folder in tasks.json
 	public static register(context: vscode.ExtensionContext, showTask: (folder: vscode.WorkspaceFolder, matches: (definition: vscode.TaskDefinition) => boolean) => void, hideTipKey: string) {
-		const show = (label: string) => showTask(vscode.workspace.workspaceFolders![0], (definition) => definition.type === XProcTaskProvider.type && definition.label === label);
+		XProcRun.hideTipKey = hideTipKey;
+		const show = XProcRun.showTask = (label: string) => showTask(vscode.workspace.workspaceFolders![0], (definition) => definition.type === XProcTaskProvider.type && definition.label === label);
 		context.subscriptions.push(vscode.tasks.registerTaskProvider(XProcTaskProvider.type, new XProcTaskProvider()),
 			vscode.commands.registerCommand(XProcRun.runCommand, async () => {
-				const document = XProcRun.activePipeline('Quick Run XProc');
-				if (!document) {
-					return;
+				const task = await XProcRun.taskToRun(context, 'Quick Run XProc');
+				if (task) {
+					await vscode.tasks.executeTask(task);
 				}
-				const found = await XProcRun.taskFor(document, 'Quick Run XProc', (definition) => XProcRun.isCalabashFound('Quick Run XProc', definition, show));
-				const task = found ? await XProcRun.savedTask(found.label) : undefined;
-				if (!found) {
-					return;
-				} else if (!task) {
-					vscode.window.showErrorMessage(`Quick Run XProc: VS Code hasn't loaded the task '${found.label}' from tasks.json - try again.`);
-					return;
-				}
-				if (found.created && !context.globalState.get(hideTipKey)) {
-					const [edit, hide] = ['Edit Task', 'Don\'t Show Again'];
-					vscode.window.showInformationMessage(`Quick Run uses the task '${found.label}', saved in tasks.json - edit it to set the pipeline's options, ports and other settings.`, edit, hide)
-						.then((choice) => choice === edit ? show(found.label) : choice === hide ? context.globalState.update(hideTipKey, true) : undefined);
-				}
-				await vscode.tasks.executeTask(task);
 			}),
 			vscode.commands.registerCommand(XProcRun.editCommand, async () => {
 				const document = XProcRun.activePipeline('Edit Quick Run Task');
@@ -76,6 +65,30 @@ export class XProcRun {
 					show(found.label);
 				}
 			}));
+	}
+
+	// the task that runs the pipeline in the active editor, saved in tasks.json if it's new - undefined if there's a problem, which
+	// is shown, or the user stopped
+	public static async taskToRun(context: vscode.ExtensionContext, commandName: string): Promise<vscode.Task | undefined> {
+		const { showTask: show, hideTipKey } = XProcRun;
+		const document = XProcRun.activePipeline(commandName);
+		if (!document) {
+			return undefined;
+		}
+		const found = await XProcRun.taskFor(document, commandName, (definition) => XProcRun.isCalabashFound(commandName, definition, show));
+		const task = found ? await XProcRun.savedTask(found.label) : undefined;
+		if (!found) {
+			return undefined;
+		} else if (!task) {
+			vscode.window.showErrorMessage(`${commandName}: VS Code hasn't loaded the task '${found.label}' from tasks.json - try again.`);
+			return undefined;
+		}
+		if (found.created && !context.globalState.get(hideTipKey)) {
+			const [edit, hide] = ['Edit Task', 'Don\'t Show Again'];
+			vscode.window.showInformationMessage(`Quick Run uses the task '${found.label}', saved in tasks.json - edit it to set the pipeline's options, ports and other settings.`, edit, hide)
+				.then((choice) => choice === edit ? show(found.label) : choice === hide ? context.globalState.update(hideTipKey, true) : undefined);
+		}
+		return task;
 	}
 
 	private static activePipeline(commandName: string): vscode.TextDocument | undefined {

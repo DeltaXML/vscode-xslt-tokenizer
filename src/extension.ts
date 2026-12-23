@@ -49,6 +49,7 @@ import { XProcNavigation } from './xprocNavigation';
 import { XProcProblems } from './xprocProblems';
 import { XProcPortFiles } from './xprocPortFiles';
 import { XProcRun } from './xprocRun';
+import { XProcStepDocuments } from './xprocStepDocuments';
 import { XProcTaskProvider } from './xprocTaskProvider';
 import { XSLTConfiguration, XPathConfiguration, XMLConfiguration, XSLTLightConfiguration, DCPConfiguration, SchConfiguration, XSpecConfiguration, XProcConfiguration } from './languageConfigurations';
 import { SelectionType, XsltSymbolProvider } from './xsltSymbolProvider';
@@ -2140,6 +2141,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	XProcRun.register(context, showTaskInTasksJson, hideTaskSavedTipKey);
 	XProcPortFiles.register(context, showTaskInTasksJson);
+	XProcStepDocuments.register(context);
 
 	let workspaceRoot = vscode.workspace.rootPath;
 	if (!workspaceRoot) {

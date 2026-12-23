@@ -461,6 +461,11 @@
 				"icon": "$(play)"
 			},
 			{
+				"command": "xslt-xpath.runXProcStepDocuments",
+				"title": "Run and Show Step Documents",
+				"category": "XProc"
+			},
+			{
 				"command": "xslt-xpath.editQuickRunTaskXProc",
 				"title": "Edit Quick Run Task (XML Calabash)",
 				"category": "XProc",
@@ -830,6 +835,11 @@
 					"group": "navigation@1"
 				},
 				{
+					"command": "xslt-xpath.runXProcStepDocuments",
+					"when": "resourceLangId == xproc",
+					"group": "1_xslt@0"
+				},
+				{
 					"command": "xslt-xpath.editQuickRunTaskXProc",
 					"when": "resourceLangId == xproc",
 					"group": "1_xslt@1"
@@ -1023,6 +1033,10 @@
 				},
 				{
 					"command": "xslt-xpath.quickRunXProc",
+					"when": "editorLangId == xproc"
+				},
+				{
+					"command": "xslt-xpath.runXProcStepDocuments",
 					"when": "editorLangId == xproc"
 				},
 				{

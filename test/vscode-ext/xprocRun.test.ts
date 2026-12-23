@@ -13,6 +13,7 @@ import { FileSelection } from '../../src/fileSelection';
 import { SaxonTaskProvider } from '../../src/saxonTaskProvider';
 import { XProcPortFiles } from '../../src/xprocPortFiles';
 import { XProcRun } from '../../src/xprocRun';
+import { XProcStepDocuments } from '../../src/xprocStepDocuments';
 import { XProcTask, XProcTaskProvider } from '../../src/xprocTaskProvider';
 
 suite('XProc: running pipelines', () => {
@@ -361,6 +362,51 @@ suite('XProc: running pipelines', () => {
 			} finally {
 				FileSelection.instance.pickResultFile = pickResultFile;
 				(vscode.window as { showInformationMessage: unknown }).showInformationMessage = showInformationMessage;
+				before === undefined ? fs.rmSync(tasksFile) : fs.writeFileSync(tasksFile, before);
+			}
+		});
+
+		test('the documents of each step: links above the steps, to open and compare them, until they\'re cleared', async () => {
+			const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+			const tasksFile = path.join(root, '.vscode', 'tasks.json');
+			const before = fs.existsSync(tasksFile) ? fs.readFileSync(tasksFile, 'utf8') : undefined;
+			const [pipelineFile, input, result] = ['step documents.xpl', 'step in.xml', 'step out.xml'].map((name) => path.join(dir, name));
+			fs.writeFileSync(input, '<doc/>');
+			fs.writeFileSync(pipelineFile, `<p:declare-step ${xmlns}>\n<p:input port="source"/>\n<p:output port="result"/>\n<p:option name="n" required="true"/>\n<p:add-attribute match="/*" attribute-name="n" attribute-value="{$n}"/>\n</p:declare-step>`);
+			fs.mkdirSync(path.dirname(tasksFile), { recursive: true });
+			// with an input of tasks.json, as Quick Run saves for a required option
+			fs.writeFileSync(tasksFile, JSON.stringify({ version: '2.0.0', inputs: [{ id: 'n', type: 'command', command: 'xslt-xpath.testValue' }],
+				tasks: [{ type: 'xproc', label: `steps ${Date.now()}`, calabashPath: calabash, pipelineFile, inputPorts: { source: input }, outputPorts: { result }, pipelineOptions: { n: '${input:n}' } }] }));
+			const value = vscode.commands.registerCommand('xslt-xpath.testValue', () => 'seven');
+			const lenses = async () => (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', vscode.Uri.file(pipelineFile), 20)).map(({ range, command }) => ({ line: range.start.line, command: command! }));
+			const until = async (isDone: (found: { line: number; command: vscode.Command }[]) => boolean) => {
+				let found = await lenses();
+				for (let i = 0; i < 150 && !isDone(found); i++) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					found = await lenses();
+				}
+				return found;
+			};
+			try {
+				await vscode.window.showTextDocument(vscode.Uri.file(pipelineFile));
+				await vscode.commands.executeCommand(XProcStepDocuments.runCommand);
+				const found = await until((all) => all.some(({ line }) => line === 4));
+				const step = found.filter(({ line }) => line === 4).map(({ command }) => command);
+				assert.deepEqual(step.map(({ title }) => title), ['input: source', 'output: result', 'compare input with output']);
+				assert.include(fs.readFileSync(result, 'utf8'), '<doc n="seven"/>');
+				await vscode.commands.executeCommand(step[1].command, ...step[1].arguments!);
+				assert.include(vscode.window.activeTextEditor!.document.getText(), '<doc n="seven"/>');
+				await vscode.commands.executeCommand(step[2].command, ...step[2].arguments!);
+				const tab = vscode.window.tabGroups.activeTabGroup.activeTab!;
+				assert.instanceOf(tab.input, vscode.TabInputTextDiff);
+				assert.strictEqual(tab.label, 'p:add-attribute: input ↔ output');
+				const clear = found.find(({ line, command }) => line === 0 && command.title === 'clear')!.command;
+				await vscode.commands.executeCommand(clear.command, ...clear.arguments!);
+				assert.isFalse((await until((all) => all.every(({ line }) => line !== 4))).some(({ line }) => line === 4 || line === 0));
+				assert.isFalse(fs.existsSync((step[1].arguments![0] as { choices: { file: string }[] }).choices[0].file));
+			} finally {
+				value.dispose();
+				await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 				before === undefined ? fs.rmSync(tasksFile) : fs.writeFileSync(tasksFile, before);
 			}
 		});
